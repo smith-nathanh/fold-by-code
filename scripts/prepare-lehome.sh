@@ -1,0 +1,21 @@
+#!/usr/bin/env bash
+set -euo pipefail
+base="${LAUNDRY_WORKDIR:-$HOME/laundry-work}"
+repo="$base/lehome_solution"
+mkdir -p "$base"
+if [[ ! -d "$repo/.git" ]]; then
+  git clone --recurse-submodules https://github.com/IliaLarchenko/lehome_solution "$repo"
+fi
+cd "$repo"
+git submodule update --init --recursive
+git rev-parse HEAD > "$base/solution-revision.txt"
+git submodule status --recursive > "$base/submodule-revisions.txt"
+# Keep the simulation assets. The upstream --no-data flag skips garment meshes too.
+bash setup.sh --no-tests
+export PATH="$HOME/.local/bin:$PATH"
+if [[ ! -s "$base/model-revision.txt" ]]; then
+  revision=$(uv run python -c 'from huggingface_hub import model_info; print(model_info("IliaLarchenko/lehome_sim").sha)')
+  printf '%s\n' "$revision" > "$base/model-revision.txt"
+fi
+uv run hf download IliaLarchenko/lehome_sim --revision "$(cat "$base/model-revision.txt")" \
+  --local-dir outputs/checkpoints/lehome_sim

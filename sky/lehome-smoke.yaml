@@ -1,0 +1,11 @@
+name: laundry-lehome-smoke
+# Launch from the laundry-bot directory. Setup and run occur only after sky launch.
+workdir: .
+resources:
+  cloud: gcp
+  instance_type: g2-standard-16
+  disk_size: 600
+setup: |
+  bash scripts/prepare-lehome.sh
+run: |
+  bash scripts/evaluate-lehome.sh
