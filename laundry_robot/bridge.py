@@ -1,0 +1,153 @@
+"""One LeHome remote-policy episode, shared by sequential terminal clients."""
+import argparse
+from collections import deque
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+import json
+import math
+from pathlib import Path
+from threading import Condition
+from time import monotonic
+from uuid import uuid4
+
+
+class Episode:
+    def __init__(self, garment, kind, seed, budget, log, timeout=500):
+        self.task = dict(garment_name=garment, garment_type=kind, seed=seed,
+                         ep_idx=0, stop_on_success=True)
+        self.budget = budget
+        self.log = log
+        self.timeout = timeout
+        self.changed = Condition()
+        self.started = False
+        self.session = None
+        self.frame = None
+        self.pending = deque()
+        self.steps = 0
+        self.ended = None
+        self.start = monotonic()
+
+    def record(self, **event):
+        self.log.write(json.dumps(dict(elapsed_s=monotonic()-self.start, **event)) + "\n")
+        self.log.flush()
+
+    def finish(self, reason):
+        if self.ended is None:
+            self.ended = reason
+            self.pending.clear()
+            self.frame = None
+            self.record(event="end", reason=reason, targets_issued=self.steps)
+            self.changed.notify_all()
+
+    def handle(self, path, data):
+        with self.changed:
+            if path == "/actor/observe":
+                if not self.changed.wait_for(lambda: self.frame or self.ended, self.timeout):
+                    raise TimeoutError("no simulator observation arrived")
+                return self.frame or {"done": True, "reason": self.ended, "targets_issued": self.steps}
+            if path == "/actor/submit":
+                if self.frame is None or data.get("frame") != self.frame["frame"]:
+                    raise ValueError("frame expired or already consumed")
+                rows = data.get("targets")
+                if not isinstance(rows, list) or not 1 <= len(rows) <= min(32, self.budget-self.steps):
+                    raise ValueError("chunk exceeds 1–32 targets or remaining budget")
+                for row in rows:
+                    if not isinstance(row, list) or len(row) != 12 or not all(
+                        type(x) in (int, float) and math.isfinite(x) for x in row
+                    ):
+                        raise ValueError("each target must contain 12 finite joint angles")
+                self.record(event="submit", frame=self.frame["frame"], targets=rows)
+                self.pending.extend(rows)
+                self.frame = None
+                self.changed.notify_all()
+                return {"accepted": len(rows)}
+
+            session = data.get("session_id", "default")
+            if self.session is not None and session != self.session:
+                raise ValueError("bridge already assigned to another simulator")
+            if path == "/ping":
+                return {}
+            if path == "/next_task":
+                if self.started:
+                    self.finish("budget" if self.steps == self.budget else "simulator_ended")
+                    return {"shutdown": True}
+                self.session = session
+                self.started = True
+                self.record(event="start", task=self.task, budget=self.budget)
+                return self.task
+            if not self.started:
+                raise ValueError("simulator must request a task first")
+            if path == "/reset":
+                return {}
+            if path == "/update_check_status":
+                self.finish("success")
+                return {}
+            if path != "/infer":
+                raise ValueError("unknown endpoint")
+            if self.ended or self.steps >= self.budget:
+                self.finish("budget")
+                return {"stop": True}
+            if not self.pending:
+                if self.frame is not None:
+                    raise ValueError("another inference request is pending")
+                self.frame = {
+                    "frame": uuid4().hex, "step": self.steps, "remaining": self.budget-self.steps,
+                    "joints": data["observation.state"],
+                    "images": {name: data[f"observation.images.{name}_rgb"]
+                               for name in ("top", "left", "right")},
+                }
+                self.changed.notify_all()
+                if not self.changed.wait_for(lambda: self.pending or self.ended, self.timeout):
+                    self.finish("actor_timeout")
+                if self.ended:
+                    return {"stop": True}
+            self.steps += 1
+            return {"actions": self.pending.popleft()}
+
+
+def server_for(episode, port):
+    class Handler(BaseHTTPRequestHandler):
+        def do_POST(self):
+            try:
+                body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+                result = episode.handle(self.path, body)
+                status = 200
+            except (KeyError, ValueError, TypeError, TimeoutError) as exc:
+                status, result = 400, {"error": str(exc)}
+            payload = json.dumps(result).encode()
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(payload)))
+            self.end_headers()
+            self.wfile.write(payload)
+
+        def log_message(self, *args):
+            pass
+
+    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--garment", required=True)
+    parser.add_argument("--kind", default="top_long")
+    parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--budget", type=int, default=300)
+    parser.add_argument("--port", type=int, default=8765)
+    parser.add_argument("--log", type=Path, required=True)
+    args = parser.parse_args()
+    if args.budget <= 0:
+        parser.error("--budget must be positive")
+    args.log.parent.mkdir(parents=True, exist_ok=True)
+    with args.log.open("x") as log:
+        episode = Episode(args.garment, args.kind, args.seed, args.budget, log)
+        with server_for(episode, args.port) as server:
+            print(f"Listening on http://127.0.0.1:{server.server_port}", flush=True)
+            try:
+                server.serve_forever()
+            except KeyboardInterrupt:
+                with episode.changed:
+                    episode.finish("operator_interrupted")
+
+
+if __name__ == "__main__":
+    main()

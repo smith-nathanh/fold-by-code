@@ -2,6 +2,42 @@
 
 Train and evaluate a two-arm policy that can eventually extract one garment, spread it, fold it, and place it on a stack. The first reproducible target is a fold from a single flat garment in the LeHome simulator. No physical arms are required.
 
+## Local checkpoint
+
+The first controller is a Python client that rho-agent can call from successive terminal commands, as in EFE E011. Ilia’s released specialist is the policy baseline. His fork supplies the simulator interface for both experiments. The checked simulator revision is `5ea947ed83abf414180f4c503dbb31b9d6aa39f8` in solution revision `ca73828d82b61ad6cf60a0069f67892359a902d7`. [Remote control loop](https://github.com/IliaLarchenko/lehome-challenge/blob/5ea947ed83abf414180f4c503dbb31b9d6aa39f8/scripts/utils/remote_loop.py)
+
+| Component | What it does |
+|---|---|
+| LeHome remote policy | Posts a reset, then sends camera pixels and joint state and waits for an action at every step. LeHome applies the targets and checks the garment. |
+| Local bridge | Pauses for the actor, serves the three cameras and joint state, and returns one queued 12-angle target to each simulator request. A LeHome success ends even a partially executed chunk. |
+| rho-agent | Runs Python from a fresh working directory, inspects PNGs, submits targets, and can save Python helpers and notes during practice. |
+
+Run the CPU suite from this directory with `uv run --locked python -m unittest discover -s tests -v`. It exercises real localhost HTTP with synthetic observations, a success midway through a chunk, stale and malformed commands, the budget and a timeout. An additional check uses the pinned fork's actual RemotePolicy serializer and HTTP implementation. Given a checkout and NumPy, run `uv run --with numpy python -m tests.upstream_contract /path/to/lehome-challenge`. Neither test requires Isaac.
+
+### One agent episode after GPU approval
+
+Use three terminals on the prepared host. Start the bridge in the project directory first. These examples pick a seen long top and seed 0 for plumbing checks. Use a fresh log name for each attempt.
+
+```bash
+uv run --locked python -m laundry_robot.bridge --garment Top_Long_Seen_0 --seed 0 --budget 300 --log results/smoke-001.jsonl
+```
+
+In the second terminal run `bash scripts/run-agent-sim.sh` from this directory. This invokes the upstream challenge interpreter with cameras enabled. The upstream replay uses the CPU tensor device alongside the Isaac renderer. It still requires a simulator-capable host. The wrapper and bridge default to 300 environment steps. If changing that limit, set both `LAUNDRY_BUDGET` for the wrapper and `--budget` for the bridge.
+
+For the first simulator check, use the third terminal to observe, save a camera PNG, submit one current-pose target, and inspect the returned frame and joint state. For this smoke only, use a one-step chunk with a budget of at least two so the next frame is available. Then start a fresh episode for the actor. The bridge serves one episode per invocation and stays up to report its terminal result until interrupted.
+
+```bash
+mkdir -p results
+bash scripts/prepare-actor.sh results/practice-001
+cd results/practice-001
+uv sync --locked
+rho-agent main "Read ACTOR.md and fold the garment. This is a practice trial."
+```
+
+For later trials, pass a saved skills directory as the second argument to `prepare-actor.sh`. Omit it for an empty-skills control. For held-out evaluation, use a fresh rho-agent session and a frozen copy of the same skill revision for each garment. The workspace must be able to reach the simulator bridge on localhost. The bridge is for trusted local experiments. It does not isolate the actor and evaluator as separate security principals.
+
+The JSONL records garment, seed, submitted chunks, elapsed time, targets issued, and termination reason. Only LeHome's success callback marks success. Treat a timeout, incomplete log or disconnected simulator as an infrastructure outcome when reviewing trials. Record the rho-agent transcript separately for model calls and cost. A camera PNG represents the latest render on that sensor's cadence. Confirm wrist refresh timing in Isaac before treating a post-gripper frame as evidence of pickup.
+
 ## First GCP run
 
 This is a prepared, unexecuted SkyPilot task. Work from the project root on the Mac. The existing SkyPilot GCP identity and quota will be used when you choose to launch. The template requests one G2 L4 with 16 vCPUs and 600 GB of disk. Use an Ubuntu GPU image with a working NVIDIA driver and Vulkan stack compatible with Isaac Sim 5.1. Confirm the resolved SkyPilot image and driver before a long run. The upstream setup installs system packages with sudo on the VM. An L4 sharing memory between the renderer and policy is an unverified cost-saving configuration. The upstream author used RTX PRO 6000 GPUs for most rollouts. If the single worker exhausts VRAM, try GCP G4 (the full-GPU instance is g4-standard-48) after checking SkyPilot catalog support and quota. An H100 suits later policy training. Isaac Sim 5.1 requires RT cores for rendering.

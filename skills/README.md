@@ -1,0 +1,1 @@
+Fresh practice sessions can read the Python helpers and Markdown notes saved here by earlier sessions. Put helpers that operate on observations and joint targets here. For a held-out evaluation, copy the selected practice revision into each fresh working directory. Start the control condition with just this README. Record the revision with the episode.

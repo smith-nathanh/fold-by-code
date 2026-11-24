@@ -1,6 +1,6 @@
 # LeHome simulation handoff
 
-Can rho-agent fold a garment as reliably as Ilia Larchenko’s specialist policy? A second question is whether Python skills saved during practice help a fresh rho-agent session fold an unfamiliar garment. Work is at the planning stage. The SkyPilot setup is prepared and untested. The next step is local source inspection. Wait for Nathan’s go-ahead before launching cloud jobs.
+Can rho-agent fold a garment as reliably as Ilia Larchenko’s specialist policy? A second question is whether Python skills saved during practice help a fresh rho-agent session fold an unfamiliar garment. The local terminal client and remote-policy bridge have passed CPU protocol tests. The next checkpoint is one approved Isaac Sim smoke episode. See the [current implementation and commands](README.md). Wait for Nathan’s go-ahead before launching cloud jobs.
 
 ## 1. Use Ilia’s published result as the first reference
 
@@ -14,6 +14,6 @@ In E011, rho-agent with GPT-6.1 Sol ran Python in a Harbor terminal and imported
 
 To inspect the actual agent commands on Nate’s Mac, open the trajectory under `~/proj/rho-agent/jobs/e011-dexhand/2026-11-20__22-25-07/dexhand-remote-battery-swap-i00__JbJPCok/agent/trajectory.json`. To read the report from another branch, run `git -C ~/proj/rho-agent show fa1d388:experiments/E011-efe-cpu-standard-sol/README.md`.
 
-1. Trace one observation and one action in Ilia’s upstream `scripts/run_eval.py` and the worker it starts. Verify camera names, joint ordering, units, absolute versus relative commands, chunk execution, and episode termination. The wire format has yet to be verified.
+1. Trace one observation and one action in Ilia’s upstream `scripts/run_eval.py` and the worker it starts. Verify camera names, joint ordering, units, absolute versus relative commands, chunk execution, and episode termination. The checked implementation and wire-format test are documented in the README.
 2. Expose the existing worker to terminal Python. Start with the three camera views, both arms’ joint and gripper state, and a way to submit a short sequence of joint targets and observe the result. Keep LeHome’s reset, physics, and final scorer. The actor decides when to look or regrasp. Inspect Robots and EFE itself are optional here.
 3. Let rho-agent save its own Python functions and Markdown usage notes across practice trials. Freeze those files and compare fresh sessions with and without them on identical held-out starts. Record completed folds, elapsed time, model calls, and cost. The separate meta-agent is deferred. [Research idea](laundry-agent-ideas.md)

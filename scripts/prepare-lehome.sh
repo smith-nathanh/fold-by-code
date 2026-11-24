@@ -4,7 +4,8 @@ base="${LAUNDRY_WORKDIR:-$HOME/laundry-work}"
 repo="$base/lehome_solution"
 mkdir -p "$base"
 if [[ ! -d "$repo/.git" ]]; then
-  git clone --recurse-submodules https://github.com/IliaLarchenko/lehome_solution "$repo"
+  git clone https://github.com/IliaLarchenko/lehome_solution "$repo"
+  git -C "$repo" checkout --detach ca73828d82b61ad6cf60a0069f67892359a902d7
 fi
 cd "$repo"
 git submodule update --init --recursive
