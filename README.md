@@ -10,7 +10,7 @@ The first controller is a Python client that rho-agent can call from successive 
 |---|---|
 | LeHome remote policy | Posts a reset, then sends camera pixels and joint state and waits for an action at every step. LeHome applies the targets and checks the garment. |
 | Local bridge | Pauses for the actor, serves the three cameras and joint state, and returns one queued 12-angle target to each simulator request. A LeHome success ends even a partially executed chunk. |
-| rho-agent | Runs Python from a fresh working directory, inspects PNGs, submits targets, and can save Python helpers and notes during practice. |
+| rho-agent | Runs Python from a fresh working directory, inspects PNGs, submits targets, and chooses what to save during practice. |
 
 Run the CPU suite from this directory with `uv run --locked python -m unittest discover -s tests -v`. It exercises real localhost HTTP with synthetic observations, a success midway through a chunk, stale and malformed commands, the budget and a timeout. An additional check uses the pinned fork's actual RemotePolicy serializer and HTTP implementation. Given a checkout and NumPy, run `uv run --with numpy python -m tests.upstream_contract /path/to/lehome-challenge`. Neither test requires Isaac.
 
@@ -34,7 +34,7 @@ uv sync --locked
 rho-agent main "Read ACTOR.md and fold the garment. This is a practice trial."
 ```
 
-For later trials, pass a saved skills directory as the second argument to `prepare-actor.sh`. Omit it for an empty-skills control. For held-out evaluation, use a fresh rho-agent session and a frozen copy of the same skill revision for each garment. The workspace must be able to reach the simulator bridge on localhost. The bridge is for trusted local experiments. It does not isolate the actor and evaluator as separate security principals.
+For later trials, pass a previous trial’s `work/` directory as the second argument to `prepare-actor.sh`. Omit it for an fresh start. For held-out evaluation, use a fresh rho-agent session and a copy of the same frozen practice files for each garment. The workspace must be able to reach the simulator bridge on localhost. The bridge is for trusted local experiments. It does not isolate the actor and evaluator as separate security principals.
 
 The JSONL records garment, seed, submitted chunks, elapsed time, targets issued, and termination reason. Only LeHome's success callback marks success. Treat a timeout, incomplete log or disconnected simulator as an infrastructure outcome when reviewing trials. Record the rho-agent transcript separately for model calls and cost. A camera PNG represents the latest render on that sensor's cadence. Confirm wrist refresh timing in Isaac before treating a post-gripper frame as evidence of pickup.
 

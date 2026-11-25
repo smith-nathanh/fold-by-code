@@ -13,4 +13,4 @@ Open the PNG with your image-viewing tool. The other camera names are `left` and
 
 Submit a list of 1–32 successive absolute joint targets with `next_obs = r.submit(obs["frame"], targets)`. Each target contains 12 radians, left arm followed by right. Within each arm the order is shoulder pan, shoulder lift, elbow flex, wrist flex, wrist roll, gripper. Sending `[obs["joints"]]` requests the current measured pose for one step. Each target advances one environment step. To inspect a grasp, end the chunk at the point you want to see and save a wrist image from the returned observation. A done response contains the termination reason instead of cameras.
 
-You may write and use Python helpers and read notes in `skills/`. During practice, save reusable helpers and their usage there. For a held-out trial, treat the supplied skills as read-only. Use only the public Robot interface for sensing and acting.
+During practice, anything you want available next time can go in `work/`. Choose the names, formats and layout yourself. Each held-out trial gets its own copy. Use only the public Robot interface for sensing and acting.

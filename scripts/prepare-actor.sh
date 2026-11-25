@@ -1,20 +1,20 @@
 #!/usr/bin/env bash
-# Create a fresh terminal workspace. Pass a frozen skills directory to enable reuse.
+# Create a fresh terminal workspace. Pass a previous work directory to enable reuse.
 set -euo pipefail
 if [[ $# -lt 1 || $# -gt 2 ]]; then
-  echo "usage: $0 NEW_WORKSPACE [SKILLS_DIRECTORY]" >&2
+  echo "usage: $0 NEW_WORKSPACE [PRIOR_WORK_DIRECTORY]" >&2
   exit 2
 fi
 root=$(cd "$(dirname "$0")/.." && pwd)
 dest=$1
 if [[ $# -eq 2 && ! -d $2 ]]; then
-  echo "Skills directory does not exist: $2" >&2
+  echo "Prior work directory does not exist: $2" >&2
   exit 1
 fi
 mkdir "$dest"
-mkdir "$dest/laundry_robot" "$dest/skills"
+mkdir "$dest/laundry_robot" "$dest/work"
 cp "$root"/{ACTOR.md,pyproject.toml,uv.lock,.python-version} "$dest/"
 cp "$root"/laundry_robot/{__init__.py,client.py} "$dest/laundry_robot/"
 if [[ $# -eq 2 ]]; then
-  cp -R "$2/." "$dest/skills/"
+  cp -R "$2/." "$dest/work/"
 fi
