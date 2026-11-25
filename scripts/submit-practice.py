@@ -1,12 +1,10 @@
-"""Submit the first agent job from the Mac after a live lift check passes."""
-import json
-import os
+"""Submit one gated lift + practice job to the existing SkyPilot cluster."""
 from pathlib import Path
 import subprocess
-import sys
 import tarfile
 import tempfile
 
+import sky
 from dotenv import dotenv_values
 
 
@@ -15,11 +13,6 @@ def archive(repo, dest, args):
 
 
 def main():
-    check = json.loads(Path(sys.argv[1]).read_text())
-    for arm in ("left", "right"):
-        import math
-        if not math.dist(check[arm], [0, 0, 10]) <= 3:
-            raise ValueError(f"Unverified lift for {arm}")
     repo = Path(__file__).resolve().parents[1]
     rho = Path.home() / "proj/rho-agent"
     key = dotenv_values(rho / ".env", interpolate=False)["OPENAI_API_KEY"]
@@ -35,10 +28,13 @@ def main():
         archive(rho, stage / "rho-source.tar", [
             "--prefix=rho-src/", "d8c4176f39844b637f874bee3952f61825bb5c36",
             "rho_agent", "pyproject.toml", "README.md", "LICENSE"])
-        # Pass only the explicitly selected key through SkyPilot's secret channel.
-        subprocess.run(["sky", "exec", "-d", "--workdir", str(stage), "--secret",
-                        "RHO_AGENT_API_KEY", "laundry-motion", "bash scripts/run-practice.sh"],
-                       env={**os.environ, "RHO_AGENT_API_KEY": key}, check=True)
+        task = sky.Task.from_yaml(str(repo / "sky/lehome-practice.yaml"))
+        task.workdir = str(stage)
+        task.update_secrets({"RHO_AGENT_API_KEY": key})
+        request = sky.launch(task, cluster_name="laundry-motion", idle_minutes_to_autostop=10)
+        print("SkyPilot launch request:", request, flush=True)
+        job, _ = sky.get(request)
+        print("Practice job:", job, flush=True)
 
 
 if __name__ == "__main__":

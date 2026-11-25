@@ -1,0 +1,14 @@
+name: laundry-practice
+resources:
+  cloud: gcp
+  instance_type: g2-standard-16
+  disk_size: 150
+run: |
+  set -eu
+  export PATH="$HOME/.local/bin:$PATH"
+  out="$HOME/laundry-work/results/lift-$(date -u +%Y%m%dT%H%M%SZ)"
+  if ! env -u RHO_AGENT_API_KEY timeout 18m uv run --locked python -m laundry_robot.motion_check --lift "$out"; then
+    tail -45 "$out/sim.log" | sed -E 's@/sim/[A-Za-z0-9_-]+@/sim/REDACTED@g'
+    exit 1
+  fi
+  timeout 40m bash scripts/run-practice.sh
