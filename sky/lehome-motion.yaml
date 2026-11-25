@@ -3,7 +3,7 @@ workdir: .
 resources:
   cloud: gcp
   instance_type: g2-standard-16
-  disk_size: 600
+  disk_size: 150  # Initial allowance for Isaac, install caches and garment assets.
 setup: |
   LAUNDRY_SIM_ONLY=1 bash scripts/prepare-lehome.sh
 run: |
