@@ -1,0 +1,10 @@
+name: laundry-lift
+workdir: .
+resources:
+  cloud: gcp
+  instance_type: g2-standard-16
+  disk_size: 150
+run: |
+  export PATH="$HOME/.local/bin:$PATH"
+  out="$HOME/laundry-work/results/lift-$(date -u +%Y%m%dT%H%M%SZ)"
+  uv run --locked python -m laundry_robot.motion_check --lift "$out" || { tail -45 "$out/sim.log" | sed -E 's@/sim/[A-Za-z0-9_-]+@/sim/REDACTED@g'; exit 1; }

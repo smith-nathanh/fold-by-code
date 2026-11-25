@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Invoke only on an already prepared simulator host.
 set -euo pipefail
+export LAUNDRY_OBSERVER_SCRIPT="$(cd "$(dirname "$0")" && pwd)/lift-observer.py"
 cd "${LAUNDRY_WORKDIR:-$HOME/laundry-work}/lehome_solution/lehome-challenge"
 expected=5ea947ed83abf414180f4c503dbb31b9d6aa39f8
 if [[ $(git rev-parse HEAD) != "$expected" ]]; then
@@ -22,8 +23,9 @@ url = Path(sys.argv[1]).read_text().strip() if sys.argv[1] else os.environ["LAUN
 req = Request(url + "/launch_config", b"{}", {"Content-Type": "application/json"})
 with urlopen(req, timeout=10) as response:
     cfg = json.load(response)
+entry = [os.environ["LAUNDRY_OBSERVER_SCRIPT"]] if os.environ.get("LAUNDRY_LIFT_TRACE") else ["-m", "scripts.eval"]
 os.execv(sys.executable, [
-    sys.executable, "-u", "-m", "scripts.eval", "--policy_type", "remote",
+    sys.executable, "-u", *entry, "--policy_type", "remote",
     "--remote_url", url, "--garment_type", cfg["garment_type"],
     "--garment_name", cfg["garment_name"], "--seed", str(cfg["seed"]),
     "--same_seed", "--num_episodes", "1", "--max_steps", str(cfg["budget"] + 1),
