@@ -62,3 +62,7 @@ Read the summary, then inspect a success and any failure on video. One episode p
 [Training data and experiment design](DATA.md) · [Larchenko solution breakdown](references/ilia-larchenko-lehome.md) · [Robotics benchmarks](references/robotics-benchmarks.md)
 
 [Upstream setup and evaluation](https://github.com/IliaLarchenko/lehome_solution) · [Isaac Sim requirements](https://docs.isaacsim.omniverse.nvidia.com/5.1.0/installation/requirements.html) · [GCP machine specifications](https://docs.cloud.google.com/compute/docs/accelerator-optimized-machines) · [SkyPilot task reference](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)
+
+### Scripted motion check on GCP
+
+The dedicated SkyPilot task is `sky/lehome-motion.yaml`. It skips the specialist checkpoint download and runs one 12-step, seed-0 episode with a seen shirt. It holds the initial pose, then offsets the left wrist roll by 0.12 radians. Each observation and its next command are saved alongside three PNGs under `~/laundry-work/results/motion-*` on the VM. Inspect the signed wrist response and camera sequence. Episode completion alone tests the connection. Pixel changes can help identify visible lag but do not establish sensor exposure timestamps. After approval, launch from this project with `sky launch -c laundry-motion -i 10 sky/lehome-motion.yaml`, then retrieve the output before cluster teardown.

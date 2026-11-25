@@ -13,6 +13,9 @@ git rev-parse HEAD > "$base/solution-revision.txt"
 git submodule status --recursive > "$base/submodule-revisions.txt"
 # Keep the simulation assets. The upstream --no-data flag skips garment meshes too.
 bash setup.sh --no-tests
+if [[ ${LAUNDRY_SIM_ONLY:-0} == 1 ]]; then
+  exit 0
+fi
 export PATH="$HOME/.local/bin:$PATH"
 if [[ ! -s "$base/model-revision.txt" ]]; then
   revision=$(uv run python -c 'from huggingface_hub import model_info; print(model_info("IliaLarchenko/lehome_sim").sha)')

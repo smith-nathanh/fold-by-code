@@ -1,0 +1,11 @@
+name: laundry-motion
+workdir: .
+resources:
+  cloud: gcp
+  instance_type: g2-standard-16
+  disk_size: 600
+setup: |
+  LAUNDRY_SIM_ONLY=1 bash scripts/prepare-lehome.sh
+run: |
+  export PATH="$HOME/.local/bin:$PATH"
+  uv run --locked python -m laundry_robot.motion_check "$HOME/laundry-work/results/motion-$(date -u +%Y%m%dT%H%M%SZ)"
