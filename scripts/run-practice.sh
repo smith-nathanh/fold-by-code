@@ -21,7 +21,9 @@ bash scripts/prepare-actor.sh "$actor_dir/workspace"
 cp scripts/practice-agent.py "$actor_dir/workspace/run_trial.py"
 # Install the harness from a local source archive of the user's checked commit.
 tar -xf rho-source.tar -C "$actor_dir"
-uv venv --python /usr/bin/python3.11 "$actor_dir/venv" 2>/dev/null || uv venv --python 3.11 --relocatable "$actor_dir/venv"
+export UV_PYTHON_INSTALL_DIR="$actor_dir/python" UV_LINK_MODE=copy
+uv python install 3.11
+uv venv --python "$(uv python find --managed-python 3.11)" "$actor_dir/venv"
 uv pip install --python "$actor_dir/venv/bin/python" "$actor_dir/rho-src" numpy pillow
 sudo chown -R laundryactor:laundryactor "$actor_dir"
 uv run --locked python -m laundry_robot.bridge --garment Top_Long_Seen_0 --seed 0 --budget 600 --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
