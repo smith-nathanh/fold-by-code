@@ -26,6 +26,7 @@ class BridgeTest(unittest.TestCase):
             commands = []
 
             def simulate():
+                self.assertEqual(robot._post("/launch_config", {}), {**episode.task, "budget": 4})
                 robot._post("/ping", {})
                 commands.append(robot._post("/next_task", {}))
                 robot._post("/reset", {})
@@ -60,7 +61,9 @@ class BridgeTest(unittest.TestCase):
                 self.assertFalse(worker.is_alive())
                 self.assertEqual(commands, [episode.task, {"actions": hold[0]}, {"actions": rows[0]},
                                              {"actions": rows[1]}, {"shutdown": True}])
-                self.assertEqual(json.loads(trace.getvalue().splitlines()[-1])["reason"], "success")
+                events = [json.loads(line) for line in trace.getvalue().splitlines()]
+                self.assertEqual([e["step"] for e in events if e["event"] == "progress"], [0, 1, 2, 3])
+                self.assertEqual(events[-1]["reason"], "success")
             finally:
                 server.shutdown()
                 listener.join()

@@ -19,10 +19,10 @@ Run the CPU suite from this directory with `uv run --locked python -m unittest d
 Use three terminals on the prepared host. Start the bridge in the project directory first. These examples pick a seen long top and seed 0 for plumbing checks. Use a fresh log name for each attempt.
 
 ```bash
-uv run --locked python -m laundry_robot.bridge --garment Top_Long_Seen_0 --seed 0 --budget 300 --log results/smoke-001.jsonl
+uv run --locked python -m laundry_robot.bridge --garment Top_Long_Seen_0 --seed 0 --budget 600 --log results/smoke-001.jsonl
 ```
 
-In the second terminal run `bash scripts/run-agent-sim.sh` from this directory. This invokes the upstream challenge interpreter with cameras enabled. The upstream replay uses the CPU tensor device alongside the Isaac renderer. It still requires a simulator-capable host. The wrapper and bridge default to 300 environment steps. If changing that limit, set both `LAUNDRY_BUDGET` for the wrapper and `--budget` for the bridge.
+In the second terminal run `bash scripts/run-agent-sim.sh` from this directory. This invokes the upstream challenge interpreter with cameras enabled. The upstream replay uses the CPU tensor device alongside the Isaac renderer. It still requires a simulator-capable host. The launcher reads the garment, class, seed and action budget from the bridge before Isaac starts. The provisional default of 600 actions matches the released evaluation script. The launcher reserves one extra observation so the bridge can log diagnostics after the final allowed action.
 
 For the first simulator check, use the third terminal to observe, save a camera PNG, submit one current-pose target, and inspect the returned frame and joint state. For this smoke only, use a one-step chunk with a budget of at least two so the next frame is available. Then start a fresh episode for the actor. The bridge serves one episode per invocation and stays up to report its terminal result until interrupted.
 

@@ -61,6 +61,9 @@ class Episode:
                 self.changed.notify_all()
                 return {"accepted": len(rows)}
 
+            if path == "/launch_config":
+                return {**self.task, "budget": self.budget}
+
             session = data.get("session_id", "default")
             if self.session is not None and session != self.session:
                 raise ValueError("bridge already assigned to another simulator")
@@ -77,7 +80,13 @@ class Episode:
             if not self.started:
                 raise ValueError("simulator must request a task first")
             if path == "/reset":
+                self.record(event="reset", garment_info=data.get("garment_info"),
+                            augmentation_info=data.get("augmentation_info"))
                 return {}
+            if path in ("/infer", "/update_check_status"):
+                checks = {key: data[key] for key in ("check_status", "check_distances") if key in data}
+                if checks:
+                    self.record(event="progress", step=self.steps, **checks)
             if path == "/update_check_status":
                 self.finish("success")
                 return {}
@@ -131,7 +140,7 @@ def main():
     parser.add_argument("--garment", required=True)
     parser.add_argument("--kind", default="top_long")
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--budget", type=int, default=300)
+    parser.add_argument("--budget", type=int, default=600)
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--log", type=Path, required=True)
     args = parser.parse_args()

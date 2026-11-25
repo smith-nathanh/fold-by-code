@@ -2,7 +2,7 @@
 
 November 2026 · A research guide for choosing an evaluation, with emphasis on tabletop arms, learned policies, and laundry.
 
-**For a laundry project, start with ClothDojo for simulated policy rollouts and FolDeX for a real-robot definition of a successful fold.** LeHome is especially relevant if you are considering SO-101 hardware. To compare dual-arm learning methods across other tasks, start with RoboTwin 2.0. To compare coding agents across many robots, use Embodied First Exam. Each choice changes both what the system observes and what earns credit.
+**For this project, start with LeHome.** Its bimanual SO-101 setup, released specialist checkpoint and shared fold scorer make a paired comparison possible. ClothDojo is an alternative for simulated cloth-policy rollouts, and FolDeX gives a real-robot definition of a successful fold. To compare dual-arm learning methods across other tasks, start with RoboTwin 2.0. To compare coding agents across many robots, use Embodied First Exam. Each choice changes both what the system observes and what earns credit.
 
 ## Garment manipulation
 

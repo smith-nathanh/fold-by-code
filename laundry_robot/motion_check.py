@@ -44,7 +44,7 @@ def main():
         episode = Episode("Top_Long_Seen_0", "top_long", 0, BUDGET, log)
         with server_for(episode, 0) as server:
             url = f"http://127.0.0.1:{server.server_port}"
-            env = dict(os.environ, LAUNDRY_URL=url, LAUNDRY_BUDGET=str(BUDGET))
+            env = dict(os.environ, LAUNDRY_URL=url)
             sim = subprocess.Popen(["bash", "scripts/run-agent-sim.sh"], env=env,
                                    stdout=sim_log, stderr=subprocess.STDOUT)
 
