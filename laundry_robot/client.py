@@ -32,6 +32,12 @@ class Robot:
         return self.observe()
 
     @staticmethod
+    def ik(obs, arm, delta):
+        """Plan a base-frame XYZ displacement in metres without moving."""
+        from .kinematics import relative_target
+        return relative_target(obs["joints"], arm, delta)
+
+    @staticmethod
     def photo(obs, camera, path):
         """Write a PNG from this exact observation without advancing physics."""
         image = obs["images"][camera]

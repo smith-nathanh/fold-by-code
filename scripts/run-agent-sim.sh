@@ -10,13 +10,15 @@ fi
 export LEHOME_DISABLE_KEYBOARD=1 LEHOME_NO_DEPTH=1
 # Read the task before Isaac constructs its garment RNG. The extra loop iteration
 # lets the bridge record the observation after the last permitted action.
-exec .venv/bin/python - "${LAUNDRY_URL:-http://127.0.0.1:8765}" <<'PYTHON'
+exec .venv/bin/python - "${1:-}" <<'PYTHON'
 import json
 import os
 import sys
 from urllib.request import Request, urlopen
 
-url = sys.argv[1].rstrip("/")
+from pathlib import Path
+
+url = Path(sys.argv[1]).read_text().strip() if sys.argv[1] else os.environ["LAUNDRY_SIM_URL"]
 req = Request(url + "/launch_config", b"{}", {"Content-Type": "application/json"})
 with urlopen(req, timeout=10) as response:
     cfg = json.load(response)

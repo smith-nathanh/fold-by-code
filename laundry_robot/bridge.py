@@ -4,6 +4,8 @@ from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
+import os
+import secrets
 from pathlib import Path
 from threading import Condition
 from time import monotonic
@@ -114,11 +116,20 @@ class Episode:
 
 
 def server_for(episode, port):
+    simulator_prefix = "/sim/" + secrets.token_urlsafe(32)
+
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
+            if self.path in ("/actor/observe", "/actor/submit"):
+                route = self.path
+            elif self.path.startswith(simulator_prefix + "/"):
+                route = self.path[len(simulator_prefix):]
+            else:
+                self.send_error(403)
+                return
             try:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                result = episode.handle(self.path, body)
+                result = episode.handle(route, body)
                 status = 200
             except (KeyError, ValueError, TypeError, TimeoutError) as exc:
                 status, result = 400, {"error": str(exc)}
@@ -132,7 +143,9 @@ def server_for(episode, port):
         def log_message(self, *args):
             pass
 
-    return ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.simulator_url = f"http://127.0.0.1:{server.server_port}{simulator_prefix}"
+    return server
 
 
 def main():
@@ -147,15 +160,21 @@ def main():
     if args.budget <= 0:
         parser.error("--budget must be positive")
     args.log.parent.mkdir(parents=True, exist_ok=True)
+    os.umask(0o077)
     with args.log.open("x") as log:
         episode = Episode(args.garment, args.kind, args.seed, args.budget, log)
         with server_for(episode, args.port) as server:
+            url_file = args.log.with_suffix(args.log.suffix + ".sim-url")
+            with url_file.open("x") as output:
+                output.write(server.simulator_url + "\n")
             print(f"Listening on http://127.0.0.1:{server.server_port}", flush=True)
             try:
                 server.serve_forever()
             except KeyboardInterrupt:
                 with episode.changed:
                     episode.finish("operator_interrupted")
+            finally:
+                url_file.unlink(missing_ok=True)
 
 
 if __name__ == "__main__":

@@ -39,12 +39,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     output = parser.parse_args().output
-    output.mkdir(parents=True, exist_ok=False)
+    output.mkdir(mode=0o700, parents=True, exist_ok=False)
     with (output / "episode.jsonl").open("x") as log, (output / "sim.log").open("x") as sim_log:
         episode = Episode("Top_Long_Seen_0", "top_long", 0, BUDGET, log)
         with server_for(episode, 0) as server:
             url = f"http://127.0.0.1:{server.server_port}"
-            env = dict(os.environ, LAUNDRY_URL=url)
+            env = dict(os.environ, LAUNDRY_SIM_URL=server.simulator_url)
             sim = subprocess.Popen(["bash", "scripts/run-agent-sim.sh"], env=env,
                                    stdout=sim_log, stderr=subprocess.STDOUT)
 

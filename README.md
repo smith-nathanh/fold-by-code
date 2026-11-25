@@ -19,10 +19,10 @@ Run the CPU suite from this directory with `uv run --locked python -m unittest d
 Use three terminals on the prepared host. Start the bridge in the project directory first. These examples pick a seen long top and seed 0 for plumbing checks. Use a fresh log name for each attempt.
 
 ```bash
-uv run --locked python -m laundry_robot.bridge --garment Top_Long_Seen_0 --seed 0 --budget 600 --log results/smoke-001.jsonl
+uv run --locked python -m laundry_robot.bridge --garment Top_Long_Seen_0 --seed 0 --budget 600 --log "$HOME/laundry-evaluator/smoke-001.jsonl"
 ```
 
-In the second terminal run `bash scripts/run-agent-sim.sh` from this directory. This invokes the upstream challenge interpreter with cameras enabled. The upstream replay uses the CPU tensor device alongside the Isaac renderer. It still requires a simulator-capable host. The launcher reads the garment, class, seed and action budget from the bridge before Isaac starts. The provisional default of 600 actions matches the released evaluation script. The launcher reserves one extra observation so the bridge can log diagnostics after the final allowed action.
+In the second terminal run `bash scripts/run-agent-sim.sh "$HOME/laundry-evaluator/smoke-001.jsonl.sim-url"` from this directory. This invokes the upstream challenge interpreter with cameras enabled. The upstream replay uses the CPU tensor device alongside the Isaac renderer. It still requires a simulator-capable host. The launcher reads the garment, class, seed and action budget from the bridge before Isaac starts. The provisional default of 600 actions matches the released evaluation script. The launcher reserves one extra observation so the bridge can log diagnostics after the final allowed action.
 
 For the first simulator check, use the third terminal to observe, save a camera PNG, submit one current-pose target, and inspect the returned frame and joint state. For this smoke only, use a one-step chunk with a budget of at least two so the next frame is available. Then start a fresh episode for the actor. The bridge serves one episode per invocation and stays up to report its terminal result until interrupted.
 
@@ -34,7 +34,7 @@ uv sync --locked
 rho-agent main "Read ACTOR.md and fold the garment. This is a practice trial."
 ```
 
-For later trials, pass a previous trial’s `work/` directory as the second argument to `prepare-actor.sh`. Omit it for an fresh start. For held-out evaluation, use a fresh rho-agent session and a copy of the same frozen practice files for each garment. The workspace must be able to reach the simulator bridge on localhost. The bridge is for trusted local experiments. It does not isolate the actor and evaluator as separate security principals.
+For later trials, pass a previous trial’s `work/` directory as the second argument to `prepare-actor.sh`. Omit it for a fresh start. For held-out evaluation, use a fresh rho-agent session and a copy of the same frozen practice files for each garment. The workspace must be able to reach the simulator bridge on localhost. Only the simulator receives a private per-run URL. For a reported trial, run the actor in a separate user or container with access only to its workspace and the actor endpoint. Keep the evaluator logs, private URL file and simulator process inaccessible to the actor.
 
 The JSONL records garment, seed, submitted chunks, elapsed time, targets issued, and termination reason. Only LeHome's success callback marks success. Treat a timeout, incomplete log or disconnected simulator as an infrastructure outcome when reviewing trials. Record the rho-agent transcript separately for model calls and cost. A camera PNG represents the latest render on that sensor's cadence. Confirm wrist refresh timing in Isaac before treating a post-gripper frame as evidence of pickup.
 

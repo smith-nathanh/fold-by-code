@@ -23,24 +23,28 @@ class BridgeTest(unittest.TestCase):
             listener = Thread(target=server.serve_forever)
             listener.start()
             robot = Robot(f"http://127.0.0.1:{server.server_port}")
+            simulator = Robot(server.simulator_url)
             commands = []
 
             def simulate():
-                self.assertEqual(robot._post("/launch_config", {}), {**episode.task, "budget": 4})
-                robot._post("/ping", {})
-                commands.append(robot._post("/next_task", {}))
-                robot._post("/reset", {})
+                self.assertEqual(simulator._post("/launch_config", {}), {**episode.task, "budget": 4})
+                simulator._post("/ping", {})
+                commands.append(simulator._post("/next_task", {}))
+                simulator._post("/reset", {})
                 for step in range(3):
                     sensors = observation()
                     sensors["observation.state"] = [step/10]*12
-                    commands.append(robot._post("/infer", sensors))
-                robot._post("/update_check_status", {"check_status": [True]})
-                commands.append(robot._post("/next_task", {}))
+                    commands.append(simulator._post("/infer", sensors))
+                simulator._post("/update_check_status", {"check_status": [True]})
+                commands.append(simulator._post("/next_task", {}))
 
             worker = Thread(target=simulate)
             worker.start()
             try:
                 obs = robot.observe()
+                for path in ("/launch_config", "/infer", "/update_check_status", "/next_task"):
+                    with self.assertRaisesRegex(RuntimeError, "403"):
+                        robot._post(path, {})
                 self.assertNotIn("check_status", obs)
                 with TemporaryDirectory() as tmp:
                     file = Path(tmp, "top.png")

@@ -1,6 +1,7 @@
 """Optional CPU check. Supply LeHome challenge checkout and a Python with numpy."""
 import importlib
 import io
+import json
 from pathlib import Path
 import sys
 from threading import Thread
@@ -26,12 +27,13 @@ def main(root):
         listener.start()
         try:
             url = f"http://127.0.0.1:{server.server_port}"
-            policy = remote(remote_url=url)
+            policy = remote(remote_url=server.simulator_url)
             assert policy.post("/next_task", {}) == ep.task
             policy.post("/reset", {})
             state = np.arange(12, dtype=np.float32) / 20
             camera = np.full((4, 5, 3), 100, dtype=np.uint8)
-            obs = {"observation.state": state, "check_status": np.ones(3)}
+            obs = {"observation.state": state, "check_status": np.array([True, False]),
+                   "check_distances": np.array([0.125, 0.25])}
             obs.update({f"observation.images.{k}_rgb": camera for k in ("top", "left", "right")})
             result = []
 
@@ -50,6 +52,10 @@ def main(root):
             worker.join()
             assert result == [{"actions": state.tolist()}, {"shutdown": True}]
             assert end["reason"] == "budget"
+            assert "check_status" not in frame and "check_distances" not in frame
+            progress, = (e for e in map(json.loads, ep.log.getvalue().splitlines()) if e["event"] == "progress")
+            assert progress["check_status"] == [True, False]
+            assert progress["check_distances"] == [0.125, 0.25]
         finally:
             server.shutdown()
             listener.join()
