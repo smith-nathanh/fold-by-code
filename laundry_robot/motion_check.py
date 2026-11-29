@@ -287,11 +287,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("output", type=Path)
     parser.add_argument("--lift", action="store_true")
+    parser.add_argument("--garment", default="Top_Long_Seen_0")
+    parser.add_argument("--kind", default="top_long")
     args = parser.parse_args()
     output = args.output.resolve()
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     with (output / "episode.jsonl").open("x") as log, (output / "sim.log").open("x") as sim_log:
-        episode = Session("Top_Long_Seen_0", "top_long", 0, LIFT_BUDGET if args.lift else BUDGET,
+        episode = Session(args.garment, args.kind, 0, LIFT_BUDGET if args.lift else BUDGET,
                           log, episodes=2 if args.lift else 1)
         with server_for(episode, 0) as server:
             url = f"http://127.0.0.1:{server.server_port}"

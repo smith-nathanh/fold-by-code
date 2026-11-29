@@ -21,6 +21,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prior-work", type=Path,
                         help="an earlier session's work/ folder to start the actor with")
+    parser.add_argument("--garment", default="Top_Long_Seen_0", help="LeHome garment name")
+    parser.add_argument("--kind", default="top_long",
+                        choices=["top_long", "top_short", "pant_long", "pant_short"])
     args = parser.parse_args()
     if args.prior_work and not args.prior_work.is_dir():
         parser.error(f"{args.prior_work} is not a folder")
@@ -43,6 +46,7 @@ def main():
             shutil.copytree(args.prior_work, stage / "prior-work")
         task = sky.Task.from_yaml(str(repo / "sky/lehome-practice.yaml"))
         task.workdir = str(stage)
+        task.update_envs({"LAUNDRY_GARMENT": args.garment, "LAUNDRY_KIND": args.kind})
         task.update_secrets({"RHO_AGENT_API_KEY": key})
         # The VM stops when idle. A stopped VM can restart only in its own zone,
         # so the results are copied here while it is still up.

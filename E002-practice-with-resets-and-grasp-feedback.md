@@ -98,7 +98,7 @@ Expected cost is a few dollars of model spend and up to about $2.50 of VM time, 
 
 ## Open decisions
 
-- **Astra.** After this run, one paired session with GPT-6.2 Astra on the same garment and seed would show what the model adds. It costs roughly ten times Sol per token, so the spend cap would need raising. The model id and price are not yet confirmed.
+- **Astra.** After this run, one paired session with GPT-6.2 Astra on the same garment and seed would show what the model adds. It costs four times Sol per token, so the spend cap would need raising; see [E003](E003-shorts.md).
 - **Reasoning effort.** Sol ran at medium. High is a cheaper change to try than Astra.
 - **Carry-forward.** This session's `work/` holds a sleeve sequence that worked and specific hem pickup points. Giving a fresh session those files on the same start is now a direct test of the second question.
 - **Actions.** Every episode used nearly all of its 1,500 actions, and the sleeves alone took 620. The hem needs more room, or the sleeve replay to save it.

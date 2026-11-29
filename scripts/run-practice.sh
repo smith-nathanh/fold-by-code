@@ -41,7 +41,7 @@ for rule in "-d 169.254.169.254 -j REJECT" "-o lo -p tcp ! --dport 8765 -j REJEC
   sudo iptables -C OUTPUT -m owner --uid-owner laundryactor $rule 2>/dev/null ||
     sudo iptables -I OUTPUT -m owner --uid-owner laundryactor $rule
 done
-uv run --locked python -m laundry_robot.bridge --garment Top_Long_Seen_0 --seed 0 --budget 1500 --episodes 4 --frames "$out/frames" --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
+uv run --locked python -m laundry_robot.bridge --garment "${LAUNDRY_GARMENT:-Top_Long_Seen_0}" --kind "${LAUNDRY_KIND:-top_long}" --seed 0 --budget 1500 --episodes 4 --frames "$out/frames" --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
 bridge=$!
 sim=""
 cleanup() {

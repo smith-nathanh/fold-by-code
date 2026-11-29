@@ -18,6 +18,10 @@ resources:
     - region: europe-west1
     - region: europe-west2
     - region: europe-west3
+# The garment under test. submit-practice.py --garment and --kind override these.
+envs:
+  LAUNDRY_GARMENT: Top_Long_Seen_0
+  LAUNDRY_KIND: top_long
 setup: |
   env -u RHO_AGENT_API_KEY LAUNDRY_SIM_ONLY=1 bash scripts/prepare-lehome.sh
 run: |
@@ -29,7 +33,7 @@ run: |
   bwrap --ro-bind / / --unshare-pid --proc /proc --dev /dev true
   sudo iptables -L OUTPUT -n >/dev/null
   out="$HOME/laundry-work/results/lift-$(date -u +%Y%m%dT%H%M%SZ)"
-  if ! env -u RHO_AGENT_API_KEY timeout 18m uv run --locked python -m laundry_robot.motion_check --lift "$out"; then
+  if ! env -u RHO_AGENT_API_KEY timeout 18m uv run --locked python -m laundry_robot.motion_check --lift --garment "$LAUNDRY_GARMENT" --kind "$LAUNDRY_KIND" "$out"; then
     tail -45 "$out/sim.log" | sed -E 's@/sim/[A-Za-z0-9_-]+@/sim/REDACTED@g'
     exit 1
   fi
