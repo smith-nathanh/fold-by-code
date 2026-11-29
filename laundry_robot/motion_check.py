@@ -200,14 +200,21 @@ def extras_problems(robot, obs, measured):
             problems.append(f"{arm} gripper points {angle:.1f} degrees from where the model has it")
         pose = (obs.get("wrist_cameras") or {}).get(arm)
         try:
-            pixel = robot.wrist_pixel(obs, arm, frame)
             gap = float(np.linalg.norm(np.array(pose["position"]) - link))
-        except (RuntimeError, ValueError, TypeError, KeyError) as error:
+            # The table point under the gripper, which a wrist camera may or may
+            # not have in view; where it lands is recorded, not judged.
+            below = [frame[0], frame[1], robot.table_height(obs)]
+            try:
+                figures[f"{arm}_table_below_gripper_in_wrist_image"] = [
+                    float(x) for x in robot.wrist_pixel(obs, arm, below)]
+            except ValueError as error:
+                figures[f"{arm}_table_below_gripper_in_wrist_image"] = str(error)
+        except (RuntimeError, TypeError, KeyError) as error:
             problems.append(f"{arm} wrist camera: {error}")
             continue
         figures[f"{arm}_wrist_camera_to_gripper_m"] = gap
-        figures[f"{arm}_gripper_tip_in_wrist_image"] = pixel
-        if not np.isfinite(pixel).all() or gap > 0.2:
+        # The camera is mounted about 11 cm from the gripper link's origin.
+        if not 0.08 <= gap <= 0.14:
             problems.append(f"{arm} wrist camera is reported {gap:.2f} m from its gripper")
     try:
         figures["table_height_m"] = robot.table_height(obs)

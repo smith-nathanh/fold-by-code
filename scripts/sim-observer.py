@@ -16,7 +16,7 @@ launch = evaluator.launch_app_from_args
 def launch_with_observer(args):
     app = launch(args)
     from scripts.eval_policy.remote_policy import RemotePolicy
-    from isaaclab.utils.math import quat_apply
+    from isaaclab.utils.math import quat_apply, quat_mul
     import numpy as np
     import torch
 
@@ -78,6 +78,43 @@ def launch_with_observer(args):
             facts["unavailable"] = unavailable
         return facts
 
+    def wrist_pose(env, side):
+        # The camera sensor's own pose reading does not follow the arm (measured
+        # 34 cm off on 2026-11-29), so place the camera from the gripper link it
+        # is mounted on and the mounting offset in the environment's settings.
+        arm = getattr(env, side + "_arm")
+        i = arm.body_names.index("gripper")
+        link_pos = arm.data.body_link_pos_w[:, i]
+        link_quat = arm.data.body_link_quat_w[:, i]
+        offset = getattr(env.cfg, side + "_wrist").offset
+        if offset.convention != "ros":
+            raise ValueError("wrist camera offset is not in the ROS convention")
+        pos = torch.tensor([offset.pos], device=link_pos.device, dtype=link_pos.dtype)
+        rot = torch.tensor([offset.rot], device=link_pos.device, dtype=link_pos.dtype)
+        return {"position": (link_pos + quat_apply(link_quat, pos))[0].tolist(),
+                "quat_ros_wxyz": quat_mul(link_quat, rot)[0].tolist()}
+
+    start_state = {}
+    post = RemotePolicy.post
+
+    def post_with_same_start(policy, endpoint, data):
+        """Give every episode the garment layout the first one had.
+
+        LeHome draws each reset's layout from one random stream, so a second
+        episode would otherwise start somewhere else. Rewinding the stream to
+        where it stood before the first reset leaves the first episode untouched.
+        """
+        reply = post(policy, endpoint, data)
+        env = getattr(policy, "_env", None)
+        if endpoint == "/next_task" and env is not None and not reply.get("shutdown"):
+            if "rng" not in start_state:
+                start_state["rng"] = env.garment_rng.get_state()
+            else:
+                env.garment_rng.set_state(start_state["rng"])
+        return reply
+
+    RemotePolicy.post = post_with_same_start
+
     def observe(policy, obs):
         payload = serialize(policy, obs)
         env = policy._env
@@ -101,10 +138,7 @@ def launch_with_observer(args):
             payload["observer_error"] = "joint effort: " + repr(error)
         try:
             # Wrist cameras move with the arms, so their pose goes with each frame.
-            payload["wrist_cameras"] = {
-                side: {"position": getattr(env, side + "_camera").data.pos_w[0].tolist(),
-                       "quat_ros_wxyz": getattr(env, side + "_camera").data.quat_w_ros[0].tolist()}
-                for side in ("left", "right")}
+            payload["wrist_cameras"] = {side: wrist_pose(env, side) for side in ("left", "right")}
         except Exception as error:
             payload["observer_error"] = "wrist cameras: " + repr(error)
         if trace:
