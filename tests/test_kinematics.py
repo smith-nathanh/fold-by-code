@@ -38,7 +38,7 @@ class LiftCheckTest(unittest.TestCase):
         good = {"up": [0, 0, 10], "x": [10, 0, 0], "y": [0, 10, 0]}
         for name, bad in (("up", [0, 5, 5]), ("x", [5, 0, 0]), ("x", [9, 0, 5]), ("y", [0, -10, 0])):
             with self.subTest(move=name, measured=bad):
-                self.assertTrue(lift_problems({"left": {**good, name: bad}}))
+                self.assertTrue(lift_problems({"left": {**good, name: bad}, "right": good}))
 
 
 class PathTest(unittest.TestCase):
@@ -75,3 +75,39 @@ class PathTest(unittest.TestCase):
             for i, row in enumerate(rows, 1):
                 self.assertLess(np.linalg.norm(self.tip(row, arm) - start - line * i / 25), .001)
         self.assertEqual([row[5] for row in rows], [self.rest[5]] * 25)
+
+
+class SceneTest(unittest.TestCase):
+    # LeHome's configured layout: both arms yawed half a turn, camera on the right arm's base.
+    facts = {"left_base_position": [-.23, -.25, .5], "left_base_quat_wxyz": [0, 0, 0, 1],
+             "right_base_position": [.23, -.25, .5], "right_base_quat_wxyz": [0, 0, 0, 1],
+             "top_camera_position": [-.015, .19, 1.06],
+             "top_camera_quat_ros_wxyz": [0, 0, -.9862856, .1650476],
+             "top_camera_intrinsics": [[481.97, 0, 320], [0, 481.97, 240], [0, 0, 1]]}
+
+    def test_frames_and_camera_round_trip(self):
+        from laundry_robot.scene import Scene, decode_depth
+        import base64
+        scene = Scene(self.facts)
+        np.testing.assert_allclose(scene.to_world("right", [.1, .2, .05]), [.13, -.45, .55], atol=1e-9)
+        np.testing.assert_allclose(scene.to_base("left", scene.to_world("left", [.1, .2, .05])), [.1, .2, .05])
+        # The view axis points down and toward the arms, meeting the table near the middle.
+        axis = scene.camera_rotation[:, 2]
+        self.assertLess(axis[2], -.9)
+        self.assertLess(axis[1], 0)
+        u, v, z = scene.pixel([-.015, -.003, .5])
+        np.testing.assert_allclose([u, v], [320, 240], atol=1.5)
+        # A level table at z = 0.5 rendered to depth comes back as that table.
+        rows, cols = np.mgrid[0:480, 0:640]
+        rays = np.stack([(cols - 320) / 481.97, (rows - 240) / 481.97, np.ones_like(cols, float)], -1)
+        depth = (.5 - scene.camera_position[2]) / (rays @ scene.camera_rotation[2])
+        image = {"base64": base64.b64encode((depth * 1000).astype(np.uint16).tobytes()).decode(),
+                 "shape": [480, 640], "dtype": "uint16"}
+        points, pixels = scene.cloud(decode_depth(image), stride=16)
+        np.testing.assert_allclose(points[:, 2], .5, atol=.002)
+        self.assertEqual(len(points), len(pixels))
+
+    def test_missing_calibration_is_reported(self):
+        from laundry_robot.scene import Scene
+        with self.assertRaisesRegex(RuntimeError, "unavailable"):
+            Scene({"left_base_position": [0, 0, 0]})

@@ -1,4 +1,4 @@
-Fold the single garment on the table. You have three cameras and two SO-101 arms. Work from this directory. Use Python from the terminal to import the robot client. This example reads a camera frame without moving anything.
+Fold the single garment on the table. It may be a long-sleeved top, a short-sleeved top, long trousers or shorts; work out which from the cameras. You have three cameras and two SO-101 arms. Work from this directory. Use Python from the terminal to import the robot client. This example reads a camera frame without moving anything.
 
 ```python
 from laundry_robot import Robot
@@ -10,7 +10,7 @@ if not obs.get("done"):
     r.photo(obs, "top", "top.png")
 ```
 
-Open the PNG with your image-viewing tool. The other camera names are `left` and `right`. Each points outward from its wrist. The cameras are uncalibrated RGB. A camera read returns the image for the paused observation. You can open another Python process and recover the same frame with `observe()`.
+Open the PNG with your image-viewing tool. `top` is a fixed overhead camera with a known pose and a depth image. The other camera names are `left` and `right`. Each points outward from its wrist and moves with it. A camera read returns the image for the paused observation. You can open another Python process and recover the same frame with `observe()`.
 
 ## Observing
 
@@ -22,11 +22,34 @@ The simulator is paused whenever you hold an observation. Thinking, planning and
 | `step`, `remaining` | Steps taken and steps left in the episode |
 | `joints` | 12 measured angles in radians, left arm then right. Within each arm: shoulder pan, shoulder lift, elbow flex, wrist flex, wrist roll, gripper |
 | `grippers` | Modelled XYZ of each gripper in metres, in that arm's own base frame |
+| `grippers_world` | The same positions in the shared world frame |
 | `images` | The three camera frames, read with `r.photo` |
+| `depth` | The overhead depth image, read with `r.depth` |
 | `stall_seconds_left` | Time before the simulator gives up waiting for your next submission |
 | `session_seconds_left` | Time before your session is stopped |
 
-`r.spec()` returns the fixed facts: the action budget, the longest chunk, joint order and limits, units and frames. The gripper's range is not given; find it by commanding small changes.
+`r.spec()` returns the fixed facts: the action budget, the longest chunk, joint order and limits including the gripper's, units, frames, and under `scene` where the arm bases and the overhead camera are.
+
+## Seeing in 3D
+
+There is one world frame in metres with z up. The overhead camera is calibrated in it, so a pixel in the `top` image can be turned into a place to reach for.
+
+| Call | Result |
+|---|---|
+| `r.depth(obs)` | 480x640 array of metres from the overhead camera along its view axis; 0 means no reading |
+| `r.locate(obs, u, v)` | World XYZ of whatever the overhead camera sees at column `u`, row `v` |
+| `r.pixel([x, y, z])` | Column and row where a world point appears in the `top` image |
+| `r.cloud(obs, stride=4)` | World points for the whole depth image, and the pixel each came from |
+| `r.to_base(arm, [x, y, z])` | A world point in that arm's base frame, ready for `ik_to` or `cartesian_path` |
+| `r.to_world(arm, [x, y, z])` | The reverse |
+
+```python
+spot = r.locate(obs, 250, 300)                     # a point on the cloth, in world metres
+above = [spot[0], spot[1], spot[2] + 0.08]
+rows = r.cartesian_path(obs["joints"], {"left": r.to_base("left", above)}, 60)
+```
+
+The wrist cameras have no depth and no calibration. An arm in the overhead view hides what is under it.
 
 ## Acting
 
@@ -48,13 +71,21 @@ rows = r.cartesian_path(obs["joints"], {"left": goal}, 40)
 obs = r.submit(obs["frame"], rows + [rows[-1]] * 5)   # hold briefly to settle
 ```
 
-Planning uses a position-only model of the arm. It preserves both gripper commands and the other arm, and lets wrist orientation change. It knows nothing of the table, the cloth, collisions or lag. Each arm's base frame has z up; work out where x and y point in the camera views with a small move. Use measured joints and cameras to check what actually happened.
+Planning uses a position-only model of the arm. It preserves both gripper commands and the other arm, and lets wrist orientation change. It knows nothing of the table, the cloth, collisions or lag. Use measured joints, the cameras and depth to check what actually happened.
 
 You can write, run and revise your own code throughout the episode. Building your own motion and checking functions on top of these calls is expected.
 
 ## Success and limits
 
-The fold is judged automatically from six marked points on the garment. Three pairs of points must end close together while two other pairs stay well apart. A compact, flat fold meets this: sleeves folded in, then the body folded in half lengthwise, without bunching the left and right sides together. The judge looks about once every 30 steps, so hold a finished fold still until the episode ends. A done response with reason `success` means it passed.
+A fold is judged automatically from where a few landmarks on the garment end up. It must finish as a flat, compact rectangle. Scrunching or rolling does not count.
+
+| Garment | Fold |
+|---|---|
+| Top, long or short sleeves | Fold each sleeve inward across the chest so the sleeve ends meet near the middle. Then fold the bottom hem up to the shoulders. Keep the top at full width: the left and right sides must not be gathered together |
+| Long trousers | Lay one leg on top of the other. Then fold the ankles up to the waistband, so the trousers end at half length |
+| Shorts | Fold in half left to right so one leg lies on the other and the waistband corners meet. Do not shorten them |
+
+The judge looks about once every 30 steps and the episode ends the first time the fold passes, with a done response whose reason is `success`. A fold that only holds while a gripper is pulling on it may be missed, so leave it stable.
 
 The episode ends when `remaining` reaches zero. It also ends if no targets arrive before `stall_seconds_left` runs out, so submit at least every 6 minutes; a one-step hold is enough.
 

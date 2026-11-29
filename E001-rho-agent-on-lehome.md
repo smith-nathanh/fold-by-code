@@ -38,20 +38,22 @@ Modelled on EFE's `rcb_client`. The right-hand column is what EFE has and this c
 
 | Area | `laundry_robot.Robot` | Still missing |
 |---|---|---|
-| Self-description | `spec()`: action budget, longest chunk, joint order and limits, units, frames | Gripper range, control rate, simulated time per step |
-| Observation | Joints, three RGB frames, modelled gripper positions, steps left, stall and session time left | Joint velocities, measured gripper pose, depth |
+| Self-description | `spec()`: action budget, longest chunk, joint order and limits, units, frames, scene geometry | Control rate, simulated time per step |
+| Observation | Joints, three RGB frames, overhead depth, modelled gripper positions, steps left, stall and session time left | Joint velocities, measured gripper pose |
 | Kinematics | `fk`, `ik_to` (absolute position), `ik` (relative), both position-only | Orientation targets |
 | Motion | `submit` up to 300 rows; `joint_path` and `cartesian_path` build eased rows for one or both arms | |
-| Cameras | Named, uncalibrated | Intrinsics and extrinsics |
+| Cameras | Overhead camera calibrated in a shared world frame: `locate`, `pixel`, `cloud`, `to_base`, `to_world` | Wrist camera calibration |
 | Practice | One episode per session | Resets within a session |
 
-The missing items need changes inside the simulator process and a GPU machine to test, so they follow the first run.
+The scene geometry is read from the simulator at the start of each episode: both arm base poses, the overhead camera's pose and lens, and joint names and limits. The arms and cameras are defined once for the whole environment and do not change between garments. In a plain evaluation run only the garment varies: which one, a few centimetres of position, and up to about 25 degrees of tilt before it is dropped. LeHome's visual and geometric augmentation is off unless `LEHOME_GARMENT_AUGMENTATION=1` is set, which this harness does not do.
+
+Depth and scene geometry reach the bridge through `scripts/sim-observer.py`, which wraps LeHome's evaluator. LeHome's own remote policy drops depth. None of this has run in Isaac yet; the planner check below is its first test.
 
 ## The first run
 
 One queued job, submitted with `uv run python scripts/submit-practice.py` from this directory. It reads the OpenAI key from `~/proj/rho-agent/.env`, ships committed code only, tries five US regions for an L4, waits for the job and copies results into `results/`.
 
-1. **Planner check, no model spend.** Both arms make planned 1 cm moves up, in x and in y. The job stops if Isaac's measured gripper motion disagrees by more than 3 mm, is not level, or the two level moves are not at right angles.
+1. **Planner check, no model spend.** Both arms make planned 1 cm moves up, in x and in y. The job stops if Isaac's measured gripper motion disagrees by more than 3 mm, is not level, or the two level moves are not at right angles. It also stops if the scene geometry or depth is missing, if the modelled gripper position is more than 10 mm from Isaac's, or if the largest surface seen in depth is not level to within 3 degrees.
 2. **Practice trial.** A fresh, sandboxed rho-agent session reads `TASK.md` and attempts the fold.
 
 | Limit | Value |
@@ -73,9 +75,29 @@ It is a shakedown. One trial cannot estimate a success rate. It shows whether th
 ## Open decisions
 
 - **Head-to-head budget.** Practice uses 3,000 actions. The budget for held-out comparison against the policy is still to be chosen and frozen.
-- **Fold description.** LeHome's checker confirms the structure: six points, three pairs close, two pairs apart. This fork re-checks every 30 steps (`LEHOME_CHECK_INTERVAL`). Which points are cuffs, shoulders or hem is undocumented. "Sleeves in, then fold in half lengthwise" in `TASK.md` is an inference from the starting distances.
-- **Depth.** The competition supplied overhead depth and Ilia's policy did not use it. It is switched off here.
-- **Scene layout.** LeHome's config gives the arm mounting positions, the top camera's pose and lens, and 640x480 images. Putting these in `spec()` would give the agent one shared frame for both arms and a calibrated overhead view. It needs a check in Isaac first.
+- **Wrist cameras.** They refresh every third step and have no calibration. Confirm the refresh timing before treating a wrist frame as evidence of a grasp.
+
+## What the agent is told about the fold
+
+LeHome told entrants only "fold the garment on the table". Trained policies learned the target from demonstrations. The agent has none, so [TASK.md](TASK.md) describes the fold for each of the four garment types in words and leaves the agent to identify the type from the cameras, as the policies had to.
+
+The descriptions come from public material, researched on 2026-11-28:
+
+- **The rule:** LeHome's success checker compares six marked points per garment. Its source is public.
+- **The landmarks:** the six points were plotted on the public garment meshes, two garments per type. For tops they are the shoulders, sleeve ends and bottom-hem corners. For trousers they are waist corners, knees and ankles. For shorts they are waist corners and leg hems.
+- **The sequence:** one or two released demonstration episodes per type, which agree with the stage comments in Ilia's code.
+
+| Garment | Rule in words |
+|---|---|
+| Tops | Sleeve ends meet. Each hem corner meets the same-side shoulder. Shoulders stay apart and hem corners stay apart |
+| Long trousers | Each ankle meets the same-side waist corner. The waist stays away from the knees |
+| Shorts | Waist corners meet and leg hems meet. The waist stays away from the leg hems |
+
+Kept out of the brief, because an entrant's policy could not see them at run time: the point indices, numeric thresholds, live check distances, and the garment's name and type. The bridge logs the check values and never sends them to the agent.
+
+Released demonstrations average 163 to 332 steps depending on garment type. Success is latched at the first passing check, which this fork runs every 30 steps (`LEHOME_CHECK_INTERVAL`). There is no hold, release or stillness requirement.
+
+The first trial uses a long-sleeved top. A challenge policy handled all four types unannounced, so say which types were tested when comparing against the 74.5%.
 
 ## Comparing against the reference
 

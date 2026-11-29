@@ -14,7 +14,7 @@ fi
 mkdir "$dest"
 mkdir "$dest/laundry_robot" "$dest/work"
 cp "$root"/{TASK.md,pyproject.toml,uv.lock,.python-version} "$dest/"
-cp "$root"/laundry_robot/{__init__.py,client.py,kinematics.py,so101_chain.json} "$dest/laundry_robot/"
+cp "$root"/laundry_robot/{__init__.py,client.py,kinematics.py,scene.py,so101_chain.json} "$dest/laundry_robot/"
 if [[ $# -eq 2 ]]; then
   cp -R "$2/." "$dest/work/"
 fi

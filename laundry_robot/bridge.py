@@ -28,6 +28,7 @@ class Episode:
         self.session = None
         self.frame = None
         self.frame_at = None
+        self.scene = None
         self.pending = deque()
         self.steps = 0
         self.ended = None
@@ -56,7 +57,8 @@ class Episode:
                 return {**self.frame, "stall_seconds_left": round(self.timeout - waited, 1)}
             if path == "/actor/spec":
                 return {"action_budget": self.budget, "max_chunk": MAX_CHUNK,
-                        "stall_timeout_s": self.timeout, "cameras": ["top", "left", "right"]}
+                        "stall_timeout_s": self.timeout, "cameras": ["top", "left", "right"],
+                        "scene": self.scene}
             if path == "/actor/submit":
                 if self.frame is None or data.get("frame") != self.frame["frame"]:
                     raise ValueError("frame expired or already consumed")
@@ -105,6 +107,8 @@ class Episode:
                 return {}
             if path != "/infer":
                 raise ValueError("unknown endpoint")
+            if data.get("scene"):
+                self.scene = data["scene"]
             if self.ended or self.steps >= self.budget:
                 self.finish("budget")
                 return {"stop": True}
@@ -116,6 +120,7 @@ class Episode:
                     "joints": data["observation.state"],
                     "images": {name: data[f"observation.images.{name}_rgb"]
                                for name in ("top", "left", "right")},
+                    "depth": data.get("top_depth"),
                 }
                 self.frame_at = monotonic()
                 self.changed.notify_all()

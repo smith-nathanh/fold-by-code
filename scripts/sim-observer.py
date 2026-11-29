@@ -1,0 +1,90 @@
+"""Run upstream evaluation, adding overhead depth and the fixed scene calibration
+to what the simulator sends the bridge. With LAUNDRY_LIFT_TRACE set, also record
+simulation-measured gripper positions for the planner check."""
+import base64
+import json
+import os
+from pathlib import Path
+import sys
+
+sys.path.insert(0, os.getcwd())
+from scripts import eval as evaluator
+
+launch = evaluator.launch_app_from_args
+
+
+def launch_with_observer(args):
+    app = launch(args)
+    from scripts.eval_policy.remote_policy import RemotePolicy
+    from isaaclab.utils.math import quat_apply
+    import numpy as np
+    import torch
+
+    serialize = RemotePolicy.serialize_observation
+    trace = os.environ.get("LAUNDRY_LIFT_TRACE")
+    scene = {}
+
+    def describe(env):
+        """Read the parts of the scene that stay fixed during an episode."""
+        facts, unavailable = {}, {}
+
+        def record(name, read):
+            try:
+                facts[name] = read()
+            except Exception as error:  # A missing attribute must not stop the run.
+                unavailable[name] = repr(error)
+
+        def limits(arm):
+            for name in ("joint_pos_limits", "joint_limits", "soft_joint_pos_limits"):
+                if hasattr(arm.data, name):
+                    return getattr(arm.data, name)[0].tolist()
+            raise AttributeError("no joint limit attribute")
+
+        for side in ("left", "right"):
+            arm = getattr(env, side + "_arm")
+            record(side + "_base_position", lambda: arm.data.root_pos_w[0].tolist())
+            record(side + "_base_quat_wxyz", lambda: arm.data.root_quat_w[0].tolist())
+            record(side + "_joint_names", lambda: list(arm.joint_names))
+            record(side + "_joint_limits", lambda: limits(arm))
+        camera = env.top_camera
+        record("top_camera_position", lambda: camera.data.pos_w[0].tolist())
+        record("top_camera_quat_ros_wxyz", lambda: camera.data.quat_w_ros[0].tolist())
+        record("top_camera_intrinsics", lambda: camera.data.intrinsic_matrices[0].tolist())
+        if unavailable:
+            facts["unavailable"] = unavailable
+        return facts
+
+    def observe(policy, obs):
+        payload = serialize(policy, obs)
+        env = policy._env
+        try:
+            if not scene:
+                scene.update(describe(env))
+            payload["scene"] = scene
+            depth = obs.get("observation.top_depth")
+            if depth is not None:
+                array = np.ascontiguousarray(depth)
+                payload["top_depth"] = {
+                    "base64": base64.b64encode(array.tobytes()).decode("ascii"),
+                    "shape": list(array.shape), "dtype": str(array.dtype)}
+        except Exception as error:
+            payload["observer_error"] = repr(error)
+        if trace:
+            state = {}
+            for side in ("left", "right"):
+                arm = getattr(env, side + "_arm")
+                i = arm.body_names.index("gripper")
+                pos = arm.data.body_link_pos_w[:, i]
+                quat = arm.data.body_link_quat_w[:, i]
+                offset = torch.tensor([[-.0079, -.000218121, -.0981274]], device=pos.device)
+                state[side] = (pos + quat_apply(quat, offset))[0].tolist()
+            with Path(trace).open("a") as f:
+                f.write(json.dumps(state) + "\n")
+        return payload
+
+    RemotePolicy.serialize_observation = observe
+    return app
+
+
+evaluator.launch_app_from_args = launch_with_observer
+evaluator.main()
