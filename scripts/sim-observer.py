@@ -47,9 +47,21 @@ def launch_with_observer(args):
             c, s = 0.5 ** 0.5, -(0.5 ** 0.5)
             return [w*c - z*s, x*c + y*s, y*c - x*s, w*s + z*c]
 
+        def base_position(arm):
+            # The URDF base_link origin sits at a fixed offset from the USD root.
+            # Measured in Isaac on 2026-11-29: the same to 0.4 mm for both arms and
+            # for the gripper link and gripper frame, across the planner check's poses.
+            w, x, y, z = base_quat(arm)
+            rotation = np.array([[1 - 2*(y*y + z*z), 2*(x*y - z*w), 2*(x*z + y*w)],
+                                 [2*(x*y + z*w), 1 - 2*(x*x + z*z), 2*(y*z - x*w)],
+                                 [2*(x*z - y*w), 2*(y*z + x*w), 1 - 2*(x*x + y*y)]])
+            root = np.array(arm.data.root_pos_w[0].tolist())
+            return (root + rotation @ [-0.01576, 0.02072, 0.03247]).tolist()
+
         for side in ("left", "right"):
             arm = getattr(env, side + "_arm")
-            record(side + "_base_position", lambda: arm.data.root_pos_w[0].tolist())
+            record(side + "_base_position", lambda: base_position(arm))
+            record(side + "_root_position", lambda: arm.data.root_pos_w[0].tolist())
             record(side + "_base_quat_wxyz", lambda: base_quat(arm))
             record(side + "_root_quat_wxyz", lambda: arm.data.root_quat_w[0].tolist())
             record(side + "_joint_names", lambda: list(arm.joint_names))
