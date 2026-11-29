@@ -78,7 +78,7 @@ The agent is also handicapped relative to a policy: no demonstrations, no contro
 
 ## The first run
 
-Submit with `uv run python scripts/submit-practice.py`. It ships committed code only, tries five US regions for an L4, waits for the job and copies results into `results/`.
+Submit with `~/.local/share/uv/tools/skypilot/bin/python scripts/submit-practice.py`, the SkyPilot tool's own Python. It ships committed code only, tries five US regions for an L4, waits for the job and copies results into `results/`.
 
 1. **Planner and scene check, no model spend.** Both arms make planned 1 cm moves up, in x and in y. The job stops if any of these fail:
    - a move is off by more than 3 mm, is not level, or the two level moves are not at right angles;
@@ -90,7 +90,7 @@ Submit with `uv run python scripts/submit-practice.py`. It ships committed code 
 
 | Limit | Value |
 |---|---|
-| Model spend | $10 |
+| Model spend | $8 |
 | Session time | 60 minutes |
 | Model calls | 200 |
 | Robot actions | 3,000 |
