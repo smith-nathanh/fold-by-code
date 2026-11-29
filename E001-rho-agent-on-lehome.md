@@ -6,7 +6,7 @@ Commands are in the [README](README.md). The agent's instructions are in [TASK.m
 
 | | |
 |---|---|
-| Status | Harness tested on CPU against a fake simulator. Nothing has run in Isaac since the client upgrade, and no agent trial has run |
+| Status | First practice trial ran end to end in Isaac on 2026-11-29. No fold. See [First run result](#first-run-result) |
 | Controller | rho-agent (pinned `d8c4176`) with `gpt-6.2-sol`, medium reasoning, `bash` and `view_image` |
 | Simulator | LeHome at `5ea947e`: Isaac Sim, two SO-101 arms, three RGB cameras, overhead depth |
 | Reference | Ilia Larchenko's policy: 74.5% on long-sleeved tops, 79.63% overall |
@@ -99,6 +99,33 @@ Submit with `~/.local/share/uv/tools/skypilot/bin/python scripts/submit-practice
 The agent is told these limits and can read the time left from each observation. The action budget is five times the policy's 600-step cap because an agent spends steps probing. LeHome resets its environment after 5,400 steps, so the budget must stay below that. The log records the step of first success, so a result can still be read against 600.
 
 This run is a shakedown. One trial cannot estimate a success rate. It shows whether the chain works end to end, how the agent uses the client, what it costs, and what it saves in `work/`.
+
+## First run result
+
+2026-11-29, `Top_Long_Seen_0`, seed 0, code at `9c9d7c1`. Results are in `results/laundry-practice-job-2/`.
+
+| | |
+|---|---|
+| Outcome | No fold. None of the three "close together" conditions was ever met |
+| Ending | The agent stopped itself at step 2,874 of 3,000 after the simulator went unstable |
+| Agent | 20 action chunks of 42 to 237 rows, about 14 minutes, $0.90 |
+| Planner and scene check | Passed: gripper link within 0.1 mm of Isaac, 1 cm moves within 0.5 mm, table level at z = 0.52 m |
+
+What happened:
+
+- The agent built its own tooling on the client: oriented IK, smoothed world-frame paths, a motion log and numbered photos.
+- It got one sleeve folded inward with a scooping grasp under a folded edge. The other cuff kept slipping, and the first sleeve partly reopened later.
+- Flat pinches at the sensed cloth surface did not grasp. Jaw angle and a 3 cm lift were not reliable evidence of a grasp.
+- During the hem carry, a low and nearly horizontal reach made the simulator numerically unstable. Measured joints came back at 10^7 to 10^9 radians and the garment vanished from view.
+- It saved 68 files in `work/`, including `NOTES.md` with these lessons.
+
+Found on the way: the arm model's base sits 42 mm from the simulator's articulation root, the same for both arms. The first launch's planner check caught it before any model spend. The offset is now applied in `scripts/sim-observer.py`.
+
+To address before the next trial:
+
+- **Instability.** The bridge passes non-physical joint readings straight through and keeps the episode going. Detect them and end the episode with a clear reason. Find out whether the cause is the reach itself or a commanded jump.
+- **Grasping** is the bottleneck, not perception or planning.
+- **Budget.** The run used 96% of its actions and 11% of its model spend, so actions are the binding limit.
 
 ## Open decisions
 
