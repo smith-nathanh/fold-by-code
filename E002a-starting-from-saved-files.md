@@ -8,7 +8,7 @@ Everything else is as in E002: the same garment, seed and start, the same client
 
 | | |
 |---|---|
-| Status | Built on 2026-11-29. Not yet run |
+| Status | Ran on 2026-11-29. No fold. The saved sleeve sequence worked every time; the hem still fails. See [Result](#result) |
 | Controller | rho-agent (pinned `d8c4176`) with `gpt-6.2-sol`, medium reasoning |
 | Run | One practice session on `Top_Long_Seen_0`, seed 0, four episodes of 1,500 actions |
 | Starts with | `results/laundry-practice-20261129T1256Z-job-2/practice-20261129T125828Z/work/`, 145 files |
@@ -33,6 +33,40 @@ The agent is told in its first message that `work/` holds an earlier session's f
 ## Also new: a replay to watch
 
 The bridge now saves the overhead view every fifth step of every episode, where E001 and E002 kept only the pictures the agent chose to save. The agent never sees these files. After results are fetched, `python scripts/make-replay.py results/<run>/practice-<time>` writes one video per episode at the simulation's own speed, about 17 seconds for 1,500 steps.
+
+## Result
+
+2026-11-29, code at `2fbaad5`. Results and one replay video per episode are in `results/laundry-practice-20261129T1402Z-job-1/practice-20261129T141551Z/`.
+
+| | E002 | E002a |
+|---|---|---|
+| Fold | No | No |
+| "Close together" conditions met, best episode | 1 of 3 | 1 of 3 |
+| Episodes with both sleeves folded | 1 of 4 | 3 of 3 tried |
+| Actions spent on the sleeves | Whole episodes | 620 per episode |
+| Actions | 5,948 | 5,216, in 65 chunks |
+| Agent | 31 minutes, $1.49 | 28 minutes, $1.82 |
+
+Closest each scored distance came to zero. Sleeve ends start at 5.23 and the hem corners at 3.47 and 3.80:
+
+| Episode | Sleeve ends | Hem corner, one side | Hem corner, other side |
+|---|---|---|---|
+| 0 | 1.48 | 1.91 | 2.36 |
+| 1 | 5.23 | 2.32 | 2.55 |
+| 2 | 1.25 | 1.15 | 2.93 |
+| 3 | 1.25 | 1.38 | 0.64 |
+
+What happened:
+
+- **The agent used what it inherited.** It read the notes and ran the saved sleeve replay from the first chunk. The replay folded both sleeves on all three attempts.
+- **That bought more hem attempts, not a fold.** Three episodes had about 880 actions for the hem where E002 had one. It tried slow low carries, seam pinches and a hem-first order in episode 1.
+- **The hem fails the same way.** One side travels and the other slips or lags, leaving the top rumpled. Its notes put this down to pinching one layer of thin cloth away from the seam.
+- **No instability**, and motor load was again judged no use for telling a grasp.
+- **The folder grew** from 145 files to 279, with a new `PRACTICE_SUMMARY.md` for the next session.
+
+So a fresh session did pick up where the last one stopped, and the recording carried over exactly. It did not get measurably further on the part that was unsolved. The hem is a grasping problem that neither notes nor more attempts have cracked.
+
+The replay recording worked: 1,046 overhead frames, 377 MB, built into four videos.
 
 ## Running it
 
