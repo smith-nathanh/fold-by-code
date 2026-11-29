@@ -47,4 +47,4 @@ bash scripts/run-agent-sim.sh "$out/episode.jsonl.sim-url" > "$out/sim.log" 2>&1
 sim=$!
 cd "$actor_dir/workspace"
 # Use the actor's own uid; no cloud keys or evaluator paths in its environment.
-printf '%s\n' "$key" | timeout 32m sudo -u laundryactor -H env -i HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/bin:/bin" "$actor_dir/venv/bin/python" run_trial.py
+printf '%s\n' "$key" | timeout 52m sudo -u laundryactor -H env -i HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/bin:/bin" "$actor_dir/venv/bin/python" run_trial.py

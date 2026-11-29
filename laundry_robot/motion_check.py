@@ -10,6 +10,10 @@ from .bridge import Episode, server_for
 from .client import Robot
 
 BUDGET = 12
+# Lift check: settle, then three planned 1 cm moves in the arm base frame.
+SETTLE, CHUNK = 20, 32
+MOVES = (("up", (0, 0, .01)), ("x", (.01, 0, 0)), ("y", (0, .01, 0)))
+LIFT_BUDGET = SETTLE + CHUNK * len(MOVES) + 1
 
 
 def measure(robot, output):
@@ -35,24 +39,47 @@ def measure(robot, output):
         raise RuntimeError(f"Incomplete motion check: {obs}")
 
 
-def measure_lift(robot, output):
+def lift_problems(shifts):
+    """Describe where measured millimetre displacements disagree with the 1 cm plans."""
     import numpy as np
 
+    problems = []
+    for arm, moved in shifts.items():
+        up, x, y = (np.asarray(moved[name], dtype=float) for name, _ in MOVES)
+        if np.linalg.norm(up - [0, 0, 10]) > 3:
+            problems.append(f"{arm} lift is more than 3 mm from 10 mm straight up")
+        for name, shift in (("x", x), ("y", y)):
+            if abs(np.linalg.norm(shift) - 10) > 3 or abs(shift[2]) > 3:
+                problems.append(f"{arm} {name} move is not a level 10 mm displacement")
+        # The simulator reports world positions and the arm's heading in the world
+        # is not assumed, so the two level moves are compared with each other.
+        turn = np.cross(x, y)[2] / (np.linalg.norm(x) * np.linalg.norm(y) or 1)
+        if turn < 0.9:
+            problems.append(f"{arm} y move is not a left turn of 90 degrees from its x move")
+    return problems
+
+
+def measure_lift(robot, output):
     obs = robot.observe()
-    obs = robot.submit(obs["frame"], [obs["joints"]] * 20)
-    start = obs["step"]
-    target = obs["joints"].copy()
-    for arm, first in (("left", 0), ("right", 6)):
-        target[first:first+6] = robot.ik(obs, arm, [0, 0, .01])[first:first+6]
-    after = robot.submit(obs["frame"], [target] * 32)
+    obs = robot.submit(obs["frame"], [obs["joints"]] * SETTLE)
+    steps = [obs["step"]]
+    for _, delta in MOVES:
+        target = obs["joints"].copy()
+        for arm, first in (("left", 0), ("right", 6)):
+            target[first:first+6] = robot.ik(obs, arm, delta)[first:first+6]
+        obs = robot.submit(obs["frame"], [target] * CHUNK)
+        steps.append(obs["step"])
     trace = list(map(json.loads, (output / "positions.jsonl").read_text().splitlines()))
-    shifts = {arm: (1000 * (np.array(trace[after["step"]][arm]) - trace[start][arm])).tolist()
+    shifts = {arm: {name: [1000 * (after - before) for before, after in
+                           zip(trace[steps[i]][arm], trace[steps[i+1]][arm])]
+                    for i, (name, _) in enumerate(MOVES)}
               for arm in ("left", "right")}
     print("Isaac measured displacement XYZ (mm):", shifts, flush=True)
     (output / "lift.json").write_text(json.dumps(shifts))
-    robot.submit(after["frame"], [target])
-    if any(np.linalg.norm(np.asarray(shift) - [0, 0, 10]) > 3 for shift in shifts.values()):
-        raise RuntimeError("Lift exceeded 3 mm displacement error")
+    robot.submit(obs["frame"], [target])
+    problems = lift_problems(shifts)
+    if problems:
+        raise RuntimeError("Planner disagrees with Isaac: " + "; ".join(problems))
 
 
 def main():
@@ -63,7 +90,7 @@ def main():
     output = args.output.resolve()
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     with (output / "episode.jsonl").open("x") as log, (output / "sim.log").open("x") as sim_log:
-        episode = Episode("Top_Long_Seen_0", "top_long", 0, 53 if args.lift else BUDGET, log)
+        episode = Episode("Top_Long_Seen_0", "top_long", 0, LIFT_BUDGET if args.lift else BUDGET, log)
         with server_for(episode, 0) as server:
             url = f"http://127.0.0.1:{server.server_port}"
             env = dict(os.environ, LAUNDRY_SIM_URL=server.simulator_url)

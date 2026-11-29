@@ -2,6 +2,8 @@
 
 Train and evaluate a two-arm policy that can eventually extract one garment, spread it, fold it, and place it on a stack. The first reproducible target is a fold from a single flat garment in the LeHome simulator. No physical arms are required.
 
+The current experiment and its design decisions are in [E001: rho-agent folding a garment in LeHome](E001-rho-agent-on-lehome.md).
+
 ## Local checkpoint
 
 The first controller is a Python client that rho-agent can call from successive terminal commands, as in EFE E011. Ilia’s released specialist is the policy baseline. His fork supplies the simulator interface for both experiments. The checked simulator revision is `5ea947ed83abf414180f4c503dbb31b9d6aa39f8` in solution revision `ca73828d82b61ad6cf60a0069f67892359a902d7`. [Remote control loop](https://github.com/IliaLarchenko/lehome-challenge/blob/5ea947ed83abf414180f4c503dbb31b9d6aa39f8/scripts/utils/remote_loop.py)

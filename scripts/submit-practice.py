@@ -1,4 +1,4 @@
-"""Submit one gated lift + practice job to the existing SkyPilot cluster."""
+"""Submit one gated lift + practice job using SkyPilot, then fetch its results."""
 from pathlib import Path
 import subprocess
 import tarfile
@@ -6,6 +6,8 @@ import tempfile
 
 import sky
 from dotenv import dotenv_values
+
+CLUSTER = "laundry-practice"
 
 
 def archive(repo, dest, args):
@@ -31,10 +33,20 @@ def main():
         task = sky.Task.from_yaml(str(repo / "sky/lehome-practice.yaml"))
         task.workdir = str(stage)
         task.update_secrets({"RHO_AGENT_API_KEY": key})
-        request = sky.launch(task, cluster_name="laundry-motion", idle_minutes_to_autostop=10)
+        # The VM stops when idle. A stopped VM can restart only in its own zone,
+        # so the results are copied here while it is still up.
+        request = sky.launch(task, cluster_name=CLUSTER, idle_minutes_to_autostop=30)
         print("SkyPilot launch request:", request, flush=True)
-        job, _ = sky.get(request)
-        print("Practice job:", job, flush=True)
+        job, _ = sky.stream_and_get(request)
+    print("Practice job:", job, flush=True)
+    dest = repo / "results" / f"{CLUSTER}-job-{job}"
+    try:
+        code = sky.tail_logs(CLUSTER, job, follow=True)
+        print("Job exit code:", code, flush=True)
+    finally:
+        dest.mkdir(parents=True, exist_ok=True)
+        subprocess.run(["rsync", "-a", f"{CLUSTER}:laundry-work/results/", f"{dest}/"], check=True)
+        print("Results copied to", dest, flush=True)
 
 
 if __name__ == "__main__":

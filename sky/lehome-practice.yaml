@@ -1,8 +1,18 @@
 name: laundry-practice
+# Submit with scripts/submit-practice.py, which stages the sources and the secret.
 resources:
   cloud: gcp
   instance_type: g2-standard-16
   disk_size: 150
+  # Regions with L4 quota. SkyPilot uses whichever has capacity.
+  any_of:
+    - region: us-central1
+    - region: us-east1
+    - region: us-east4
+    - region: us-west1
+    - region: us-west4
+setup: |
+  env -u RHO_AGENT_API_KEY LAUNDRY_SIM_ONLY=1 bash scripts/prepare-lehome.sh
 run: |
   set -eu
   export PATH="$HOME/.local/bin:$PATH"
@@ -11,4 +21,4 @@ run: |
     tail -45 "$out/sim.log" | sed -E 's@/sim/[A-Za-z0-9_-]+@/sim/REDACTED@g'
     exit 1
   fi
-  timeout 40m bash scripts/run-practice.sh
+  timeout 65m bash scripts/run-practice.sh

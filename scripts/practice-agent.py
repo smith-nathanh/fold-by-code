@@ -4,20 +4,32 @@ import json
 import os
 from pathlib import Path
 import sys
+import time
 
 from laundry_robot import Robot
 from rho_agent import Access, Agent, AgentConfig, SessionStore
-from rho_agent.client.pricing import can_price
+from rho_agent.client.pricing import can_price, prices_from_env
 from rho_agent.sandbox import create_sandbox
 import subprocess
+
+# scripts/run-practice.sh and sky/lehome-practice.yaml allow for MAX_WALL_MINUTES
+# plus simulator start-up; raise their timeouts together with this one.
+MAX_COST_USD = 10
+MAX_WALL_MINUTES = 40
+MAX_TURNS = 150
 
 
 async def main():
     workspace = Path.cwd()
     store = workspace.parent / "sessions"
     store.mkdir(mode=0o700)
-    model = "gpt-6.1-sol"
-    if not can_price(model):
+    model = "gpt-6.2-sol"
+    # The pinned rho-agent has no table entry for this model. USD per million
+    # tokens from LiteLLM's list, same as gpt-6.1-sol; they double above 272K
+    # input tokens, which compact_at_tokens below keeps the session under.
+    os.environ.update(RHO_AGENT_PRICE_INPUT="2", RHO_AGENT_PRICE_CACHED_INPUT="0.1",
+                      RHO_AGENT_PRICE_OUTPUT="10")
+    if not can_price(model, prices_from_env()):
         raise RuntimeError("Missing model price for cost accounting")
     access = Access(deny_read=Access().deny_read + (str(store),))
     sandbox = create_sandbox(access, workspace)
@@ -29,7 +41,8 @@ async def main():
                          system_prompt="You are controlling a simulated two-arm robot. Work from the terminal and inspect camera images with view_image.",
                          working_dir=str(workspace), access=access,
                          tools=["bash", "view_image"], reasoning_effort="medium",
-                         max_cost_usd=4, max_wall_seconds=1200, max_call_seconds=120)
+                         max_cost_usd=MAX_COST_USD, max_wall_seconds=MAX_WALL_MINUTES * 60,
+                         max_call_seconds=120, compact_at_tokens=240_000)
     os.environ["RHO_AGENT_API_KEY"] = sys.stdin.readline().strip()
     if not os.environ["RHO_AGENT_API_KEY"]:
         raise RuntimeError("OpenAI credential missing")
@@ -37,8 +50,16 @@ async def main():
         session = SessionStore(store).create_session(Agent(config))
     finally:
         os.environ.pop("RHO_AGENT_API_KEY", None)
-    result = await session.run("Read ACTOR.md and fold the garment. This is your first practice trial.",
-                               max_turns=65)
+    # The caps stop the run without warning, so the actor is told what they are.
+    (workspace / "session.json").write_text(json.dumps(dict(
+        deadline_unix=time.time() + MAX_WALL_MINUTES * 60, max_model_calls=MAX_TURNS,
+        max_cost_usd=MAX_COST_USD)))
+    result = await session.run(
+        "Read ACTOR.md and fold the garment. This is your first practice trial. "
+        f"You have at most {MAX_WALL_MINUTES} minutes, {MAX_TURNS} model calls and "
+        f"${MAX_COST_USD} of model spend. The session stops without warning at whichever "
+        "comes first, so save anything worth keeping to work/ as you go.",
+        max_turns=MAX_TURNS)
     (workspace.parent / "agent-result.json").write_text(json.dumps(
         dict(status=result.status, usage=result.usage, text=result.text), indent=2))
     print("Actor ended:", result.status, "usage:", result.usage, flush=True)

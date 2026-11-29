@@ -42,6 +42,11 @@ class BridgeTest(unittest.TestCase):
             worker.start()
             try:
                 obs = robot.observe()
+                self.assertEqual(len(obs["grippers"]["left"]), 3)
+                self.assertTrue(0 < obs["stall_seconds_left"] <= 3)
+                spec = robot.spec()
+                self.assertEqual((spec["action_budget"], spec["max_chunk"]), (4, 300))
+                self.assertEqual(len(spec["arm_joint_order"]), 6)
                 for path in ("/launch_config", "/infer", "/update_check_status", "/next_task"):
                     with self.assertRaisesRegex(RuntimeError, "403"):
                         robot._post(path, {})

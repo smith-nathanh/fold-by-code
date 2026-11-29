@@ -11,6 +11,10 @@ from threading import Condition
 from time import monotonic
 from uuid import uuid4
 
+# Longest run of targets one submission may carry. At about 0.35 s of wall time
+# per simulated step this stays well inside the actor's shell and HTTP timeouts.
+MAX_CHUNK = 300
+
 
 class Episode:
     def __init__(self, garment, kind, seed, budget, log, timeout=500):
@@ -23,6 +27,7 @@ class Episode:
         self.started = False
         self.session = None
         self.frame = None
+        self.frame_at = None
         self.pending = deque()
         self.steps = 0
         self.ended = None
@@ -45,13 +50,19 @@ class Episode:
             if path == "/actor/observe":
                 if not self.changed.wait_for(lambda: self.frame or self.ended, self.timeout):
                     raise TimeoutError("no simulator observation arrived")
-                return self.frame or {"done": True, "reason": self.ended, "targets_issued": self.steps}
+                if self.frame is None:
+                    return {"done": True, "reason": self.ended, "targets_issued": self.steps}
+                waited = monotonic() - self.frame_at
+                return {**self.frame, "stall_seconds_left": round(self.timeout - waited, 1)}
+            if path == "/actor/spec":
+                return {"action_budget": self.budget, "max_chunk": MAX_CHUNK,
+                        "stall_timeout_s": self.timeout, "cameras": ["top", "left", "right"]}
             if path == "/actor/submit":
                 if self.frame is None or data.get("frame") != self.frame["frame"]:
                     raise ValueError("frame expired or already consumed")
                 rows = data.get("targets")
-                if not isinstance(rows, list) or not 1 <= len(rows) <= min(32, self.budget-self.steps):
-                    raise ValueError("chunk exceeds 1–32 targets or remaining budget")
+                if not isinstance(rows, list) or not 1 <= len(rows) <= min(MAX_CHUNK, self.budget-self.steps):
+                    raise ValueError(f"chunk exceeds 1–{MAX_CHUNK} targets or remaining budget")
                 for row in rows:
                     if not isinstance(row, list) or len(row) != 12 or not all(
                         type(x) in (int, float) and math.isfinite(x) for x in row
@@ -106,6 +117,7 @@ class Episode:
                     "images": {name: data[f"observation.images.{name}_rgb"]
                                for name in ("top", "left", "right")},
                 }
+                self.frame_at = monotonic()
                 self.changed.notify_all()
                 if not self.changed.wait_for(lambda: self.pending or self.ended, self.timeout):
                     self.finish("actor_timeout")
@@ -120,7 +132,7 @@ def server_for(episode, port):
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            if self.path in ("/actor/observe", "/actor/submit"):
+            if self.path in ("/actor/observe", "/actor/submit", "/actor/spec"):
                 route = self.path
             elif self.path.startswith(simulator_prefix + "/"):
                 route = self.path[len(simulator_prefix):]

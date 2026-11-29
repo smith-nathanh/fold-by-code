@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import struct
+import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
 import zlib
@@ -24,18 +25,67 @@ class Robot:
             raise RuntimeError(error.read().decode()) from error
 
     def observe(self):
-        return self._post("/actor/observe", {})
+        """Current paused frame, with each gripper's modelled pose and the time left."""
+        obs = self._post("/actor/observe", {})
+        if not obs.get("done"):
+            obs["grippers"] = {arm: self.fk(obs["joints"], arm)["position"]
+                               for arm in ("left", "right")}
+            session = Path(__file__).resolve().parent.parent / "session.json"
+            if session.exists():
+                deadline = json.loads(session.read_text())["deadline_unix"]
+                obs["session_seconds_left"] = round(deadline - time.time(), 1)
+        return obs
+
+    def spec(self):
+        """Fixed facts about this robot and episode: limits, units, frames, budgets."""
+        from .kinematics import ARM_JOINTS, ARM_LIMITS
+        return {
+            **self._post("/actor/spec", {}),
+            "action": "12 absolute joint position targets in radians, left arm then right",
+            "arm_joint_order": ARM_JOINTS + ["gripper"],
+            "arm_joint_limits_rad": dict(zip(ARM_JOINTS, ARM_LIMITS)),
+            "gripper_limits_rad": None,
+            "frames": "Each arm has its own base frame in metres. Gripper poses and IK goals "
+                      "for an arm are in that arm's base frame.",
+            "kinematics": "Position-only model of the arm from its URDF. It ignores "
+                          "collisions, the table, the cloth and actuator lag.",
+        }
 
     def submit(self, frame, targets):
-        """Submit 1–32 successive bimanual targets and await a new frame or ending."""
+        """Submit successive bimanual targets and await a new frame or ending."""
         self._post("/actor/submit", {"frame": frame, "targets": targets})
         return self.observe()
+
+    @staticmethod
+    def fk(joints, arm):
+        """Modelled gripper position (m) and 3x3 orientation for a 12-angle pose."""
+        from .kinematics import gripper_pose
+        position, orientation = gripper_pose(joints, arm)
+        return {"position": position.tolist(), "orientation": orientation.tolist()}
 
     @staticmethod
     def ik(obs, arm, delta):
         """Plan a base-frame XYZ displacement in metres without moving."""
         from .kinematics import relative_target
         return relative_target(obs["joints"], arm, delta)
+
+    @staticmethod
+    def ik_to(joints, arm, position):
+        """Plan a 12-angle target placing that gripper at a base-frame XYZ position."""
+        from .kinematics import absolute_target
+        return absolute_target(joints, arm, position)
+
+    @staticmethod
+    def joint_path(start, end, steps, ease=True):
+        """Rows easing every joint from one 12-angle pose to another."""
+        from .kinematics import joint_path
+        return joint_path(start, end, steps, ease)
+
+    @staticmethod
+    def cartesian_path(joints, goals, steps, ease=True):
+        """Rows moving grippers in straight lines, e.g. goals={"left": [x, y, z]}."""
+        from .kinematics import cartesian_path
+        return cartesian_path(joints, goals, steps, ease)
 
     @staticmethod
     def photo(obs, camera, path):
