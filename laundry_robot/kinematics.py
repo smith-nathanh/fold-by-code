@@ -36,7 +36,7 @@ def _tip_and_jacobian(q, with_basis=False):
             axes.append(basis[:, 2])
             basis = basis @ rotation(0, 0, q[i])
     if with_basis:
-        return tip, basis
+        return tip, basis, joints
     return tip, np.cross(axes, tip - joints).T
 
 
@@ -52,8 +52,14 @@ def _checked(joints, arm):
 def gripper_pose(joints, arm):
     """Gripper-frame position (m) and 3x3 orientation in that arm's base frame."""
     target, start = _checked(joints, arm)
-    tip, basis = _tip_and_jacobian(target[start:start + 5], with_basis=True)
+    tip, basis, _ = _tip_and_jacobian(target[start:start + 5], with_basis=True)
     return tip, basis
+
+
+def gripper_link_origin(joints, arm):
+    """Origin of the gripper link (the wrist roll joint) in that arm's base frame."""
+    target, start = _checked(joints, arm)
+    return _tip_and_jacobian(target[start:start + 5], with_basis=True)[2][4]
 
 
 def absolute_target(joints, arm, goal):

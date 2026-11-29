@@ -16,6 +16,11 @@ setup: |
 run: |
   set -eu
   export PATH="$HOME/.local/bin:$PATH"
+  # The actor's sandbox needs bubblewrap and user namespaces. Find out before
+  # the simulator starts, not after the planner check.
+  command -v bwrap >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y bubblewrap; }
+  bwrap --ro-bind / / --unshare-pid --proc /proc --dev /dev true
+  sudo iptables -L OUTPUT -n >/dev/null
   out="$HOME/laundry-work/results/lift-$(date -u +%Y%m%dT%H%M%SZ)"
   if ! env -u RHO_AGENT_API_KEY timeout 18m uv run --locked python -m laundry_robot.motion_check --lift "$out"; then
     tail -45 "$out/sim.log" | sed -E 's@/sim/[A-Za-z0-9_-]+@/sim/REDACTED@g'

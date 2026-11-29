@@ -47,6 +47,8 @@ def main():
         dest.mkdir(parents=True, exist_ok=True)
         subprocess.run(["rsync", "-a", f"{CLUSTER}:laundry-work/results/", f"{dest}/"], check=True)
         print("Results copied to", dest, flush=True)
+    if code:
+        raise SystemExit(f"Job failed with exit code {code}")
 
 
 if __name__ == "__main__":

@@ -8,8 +8,10 @@ unset RHO_AGENT_API_KEY OPENAI_API_KEY RHO_AGENT_BASE_URL
 umask 077
 export PATH="$HOME/.local/bin:$PATH"
 root=$PWD
-out="$HOME/laundry-work/results/practice-001"
+out="$HOME/laundry-work/results/practice-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir "$out"
+# The job's working copy names the garment and holds the evaluator's code and logs.
+chmod 700 "$HOME"
 actor_dir=$(mktemp -d /var/tmp/laundry-practice-XXXXXXXX)
 printf '%s\n' "$actor_dir" > "$out/actor-location"
 id laundryactor >/dev/null 2>&1 || sudo useradd --create-home --shell /bin/bash laundryactor
@@ -26,6 +28,13 @@ uv python install 3.11
 uv venv --python "$(uv python find --managed-python 3.11)" "$actor_dir/venv"
 uv pip install --python "$actor_dir/venv/bin/python" "$actor_dir/rho-src" numpy pillow
 sudo chown -R laundryactor:laundryactor "$actor_dir"
+# The actor needs the bridge and the model API. Keep it away from the cloud
+# metadata service, which hands out this VM's credentials, and from every other
+# local service, including the simulator's side of the bridge.
+for rule in "-d 169.254.169.254 -j REJECT" "-o lo -p tcp ! --dport 8765 -j REJECT"; do
+  sudo iptables -C OUTPUT -m owner --uid-owner laundryactor $rule 2>/dev/null ||
+    sudo iptables -I OUTPUT -m owner --uid-owner laundryactor $rule
+done
 uv run --locked python -m laundry_robot.bridge --garment Top_Long_Seen_0 --seed 0 --budget 3000 --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
 bridge=$!
 sim=""
@@ -45,6 +54,6 @@ for i in {1..90}; do
 done
 bash scripts/run-agent-sim.sh "$out/episode.jsonl.sim-url" > "$out/sim.log" 2>&1 &
 sim=$!
-cd "$actor_dir/workspace"
-# Use the actor's own uid; no cloud keys or evaluator paths in its environment.
-printf '%s\n' "$key" | timeout 72m sudo -u laundryactor -H env -i HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/bin:/bin" "$actor_dir/venv/bin/python" run_trial.py
+# Use the actor's own uid; no cloud keys in its environment. Only that uid can
+# enter the workspace. The two paths are ones the trial must find unreadable.
+printf '%s\n' "$key" | timeout 72m sudo -u laundryactor -H env -i -C "$actor_dir/workspace" HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/bin:/bin" "$actor_dir/venv/bin/python" run_trial.py "$out" "$root"

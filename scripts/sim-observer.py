@@ -40,10 +40,18 @@ def launch_with_observer(args):
                     return getattr(arm.data, name)[0].tolist()
             raise AttributeError("no joint limit attribute")
 
+        def base_quat(arm):
+            # The USD articulation root is yawed a quarter turn from the URDF
+            # base_link frame the kinematics use. Compose root * Rz(-90 deg).
+            w, x, y, z = arm.data.root_quat_w[0].tolist()
+            c, s = 0.5 ** 0.5, -(0.5 ** 0.5)
+            return [w*c - z*s, x*c + y*s, y*c - x*s, w*s + z*c]
+
         for side in ("left", "right"):
             arm = getattr(env, side + "_arm")
             record(side + "_base_position", lambda: arm.data.root_pos_w[0].tolist())
-            record(side + "_base_quat_wxyz", lambda: arm.data.root_quat_w[0].tolist())
+            record(side + "_base_quat_wxyz", lambda: base_quat(arm))
+            record(side + "_root_quat_wxyz", lambda: arm.data.root_quat_w[0].tolist())
             record(side + "_joint_names", lambda: list(arm.joint_names))
             record(side + "_joint_limits", lambda: limits(arm))
         camera = env.top_camera
@@ -78,6 +86,7 @@ def launch_with_observer(args):
                 quat = arm.data.body_link_quat_w[:, i]
                 offset = torch.tensor([[-.0079, -.000218121, -.0981274]], device=pos.device)
                 state[side] = (pos + quat_apply(quat, offset))[0].tolist()
+                state[side + "_link"] = pos[0].tolist()
             with Path(trace).open("a") as f:
                 f.write(json.dumps(state) + "\n")
         return payload

@@ -29,6 +29,7 @@ class Episode:
         self.frame = None
         self.frame_at = None
         self.scene = None
+        self.observer_error = None
         self.pending = deque()
         self.steps = 0
         self.ended = None
@@ -109,6 +110,9 @@ class Episode:
                 raise ValueError("unknown endpoint")
             if data.get("scene"):
                 self.scene = data["scene"]
+            if data.get("observer_error") and not self.observer_error:
+                self.observer_error = data["observer_error"]
+                self.record(event="observer_error", error=self.observer_error)
             if self.ended or self.steps >= self.budget:
                 self.finish("budget")
                 return {"stop": True}

@@ -21,7 +21,7 @@ The simulator is paused whenever you hold an observation. Thinking, planning and
 | `frame` | Identifier to pass to `submit` |
 | `step`, `remaining` | Steps taken and steps left in the episode |
 | `joints` | 12 measured angles in radians, left arm then right. Within each arm: shoulder pan, shoulder lift, elbow flex, wrist flex, wrist roll, gripper |
-| `grippers` | Modelled XYZ of each gripper in metres, in that arm's own base frame |
+| `grippers` | Modelled XYZ, in that arm's own base frame, of the point between each gripper's jaws near the fingertips |
 | `grippers_world` | The same positions in the shared world frame |
 | `images` | The three camera frames, read with `r.photo` |
 | `depth` | The overhead depth image, read with `r.depth` |
@@ -49,13 +49,15 @@ above = [spot[0], spot[1], spot[2] + 0.08]
 rows = r.cartesian_path(obs["joints"], {"left": r.to_base("left", above)}, 60)
 ```
 
-The wrist cameras have no depth and no calibration. An arm in the overhead view hides what is under it.
+The wrist cameras have no depth and no calibration, and their image refreshes only every third step. An arm in the overhead view hides what is under it. To tell the arms apart in the `top` image, look up `r.pixel(obs["grippers_world"]["left"])`.
 
 ## Acting
 
 `next_obs = r.submit(obs["frame"], rows)` sends a list of successive absolute joint targets, one row of 12 radians per step, up to `spec()["max_chunk"]` rows. The simulator runs them all and pauses again. A done response contains the termination reason instead of cameras. Sending `[obs["joints"]]` holds the measured pose for one step.
 
-The joints follow a target with a lag of a few steps, so a row is a command, not a guarantee. Fast motion drags and flings cloth. Build smooth motions from these planners, which compute rows without moving anything:
+The joints follow a target with a lag of a few steps, so a row is a command, not a guarantee. Fast motion drags and flings cloth. One step is 1/90 s of simulated time and takes roughly a third of a second to run, so a 300-row chunk takes about two minutes. Keep single shell commands well under five minutes.
+
+The gripper is the sixth angle of each arm. Larger angles should open the jaw; confirm with a small test. There is no force or contact signal. To judge a grasp, compare the measured gripper angle with what you commanded, since a jaw closed on cloth stops short, then lift a little and look. Build smooth motions from these planners, which compute rows without moving anything:
 
 | Call | Result |
 |---|---|
@@ -71,7 +73,7 @@ rows = r.cartesian_path(obs["joints"], {"left": goal}, 40)
 obs = r.submit(obs["frame"], rows + [rows[-1]] * 5)   # hold briefly to settle
 ```
 
-Planning uses a position-only model of the arm. It preserves both gripper commands and the other arm, and lets wrist orientation change. It knows nothing of the table, the cloth, collisions or lag. Use measured joints, the cameras and depth to check what actually happened.
+Planning uses a position-only model of the arm. It preserves both gripper commands and the other arm. It does not control which way the jaws point: wrist orientation falls out of the solution and changes along a path, so check `r.fk(...)["orientation"]` or set the wrist joints yourself. It knows nothing of the table, the cloth, collisions or lag. Use measured joints, the cameras and depth to check what actually happened.
 
 You can write, run and revise your own code throughout the episode. Building your own motion and checking functions on top of these calls is expected.
 
@@ -85,7 +87,7 @@ A fold is judged automatically from where a few landmarks on the garment end up.
 | Long trousers | Lay one leg on top of the other. Then fold the ankles up to the waistband, so the trousers end at half length |
 | Shorts | Fold in half left to right so one leg lies on the other and the waistband corners meet. Do not shorten them |
 
-The judge looks about once every 30 steps and the episode ends the first time the fold passes, with a done response whose reason is `success`. A fold that only holds while a gripper is pulling on it may be missed, so leave it stable.
+When the fold is judged complete the episode ends with a done response whose reason is `success`. A good fold stays in place on its own once you let go of it.
 
 The episode ends when `remaining` reaches zero. It also ends if no targets arrive before `stall_seconds_left` runs out, so submit at least every 6 minutes; a one-step hold is enough.
 

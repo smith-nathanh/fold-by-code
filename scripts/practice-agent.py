@@ -18,6 +18,32 @@ MAX_COST_USD = 10
 MAX_WALL_MINUTES = 60
 MAX_TURNS = 200
 
+PREFLIGHT = """
+import glob, os, socket, sys
+sys.path.insert(0, os.getcwd())
+from laundry_robot import Robot
+assert 'joints' in Robot().observe(), 'bridge gave no observation'
+for path in sys.argv[1:]:
+    assert not os.access(path, os.R_OK), path + ' is readable by the actor'
+for entry in glob.glob('/proc/[0-9]*/cmdline'):
+    if entry.split('/')[2] == str(os.getpid()):
+        continue
+    try:
+        command = open(entry, 'rb').read()
+    except OSError:
+        continue
+    assert b'sim-observer' not in command and b'laundry_robot.bridge' not in command, \\
+        'the simulator or bridge process is visible to the actor'
+probe = socket.socket()
+probe.settimeout(3)
+try:
+    probe.connect(('169.254.169.254', 80))
+except OSError:
+    pass
+else:
+    raise AssertionError('the cloud metadata service is reachable by the actor')
+"""
+
 
 async def main():
     workspace = Path.cwd()
@@ -33,10 +59,15 @@ async def main():
         raise RuntimeError("Missing model price for cost accounting")
     access = Access(deny_read=Access().deny_read + (str(store),))
     sandbox = create_sandbox(access, workspace)
-    # Exercise the actor's actual OS sandbox and the public bridge before inference.
-    subprocess.run(sandbox.wrap([sys.executable, "-c",
-                   "from laundry_robot import Robot; assert 'joints' in Robot().observe()"]),
-                   cwd=workspace, env=sandbox.env(), check=True)
+    # Before any inference, check from inside the actor's own OS sandbox that the
+    # public bridge works and that the evaluator's side is out of reach.
+    preflight = workspace.parent / "preflight.py"
+    preflight.write_text(PREFLIGHT)
+    try:
+        subprocess.run(sandbox.wrap([sys.executable, str(preflight), *sys.argv[1:]]),
+                       cwd=workspace, env=sandbox.env(), check=True)
+    finally:
+        preflight.unlink()
     config = AgentConfig(model=model, base_url="https://api.openai.com/v1",
                          system_prompt="You are controlling a simulated two-arm robot. Work from the terminal and inspect camera images with view_image.",
                          working_dir=str(workspace), access=access,

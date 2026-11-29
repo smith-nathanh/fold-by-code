@@ -79,8 +79,9 @@ class PathTest(unittest.TestCase):
 
 class SceneTest(unittest.TestCase):
     # LeHome's configured layout: both arms yawed half a turn, camera on the right arm's base.
-    facts = {"left_base_position": [-.23, -.25, .5], "left_base_quat_wxyz": [0, 0, 0, 1],
-             "right_base_position": [.23, -.25, .5], "right_base_quat_wxyz": [0, 0, 0, 1],
+    half = .5 ** .5
+    facts = {"left_base_position": [-.23, -.25, .5], "left_base_quat_wxyz": [half, 0, 0, half],
+             "right_base_position": [.23, -.25, .5], "right_base_quat_wxyz": [half, 0, 0, half],
              "top_camera_position": [-.015, .19, 1.06],
              "top_camera_quat_ros_wxyz": [0, 0, -.9862856, .1650476],
              "top_camera_intrinsics": [[481.97, 0, 320], [0, 481.97, 240], [0, 0, 1]]}
@@ -89,7 +90,14 @@ class SceneTest(unittest.TestCase):
         from laundry_robot.scene import Scene, decode_depth
         import base64
         scene = Scene(self.facts)
-        np.testing.assert_allclose(scene.to_world("right", [.1, .2, .05]), [.13, -.45, .55], atol=1e-9)
+        # An arm's forward (+x) is toward the table (+y in the world).
+        np.testing.assert_allclose(scene.to_world("right", [.1, .2, .05]), [.03, -.15, .55], atol=1e-9)
+        # At the measured rest pose the grippers sit symmetrically, in the top corners of the image.
+        tips = {arm: scene.to_world(arm, Robot.fk(PathTest.rest, arm)["position"]) for arm in ("left", "right")}
+        np.testing.assert_allclose(tips["left"] * [-1, 1, 1], tips["right"], atol=.002)
+        for arm, side in (("left", lambda u: u > 480), ("right", lambda u: u < 160)):
+            u, v, _ = scene.pixel(tips[arm])
+            self.assertTrue(side(u) and 0 <= v < 120, (arm, u, v))
         np.testing.assert_allclose(scene.to_base("left", scene.to_world("left", [.1, .2, .05])), [.1, .2, .05])
         # The view axis points down and toward the arms, meeting the table near the middle.
         axis = scene.camera_rotation[:, 2]

@@ -79,29 +79,58 @@ def dominant_plane(points, tolerance=0.01, tries=300):
     return best[0], best[1], best[2] / len(points)
 
 
-def scene_problems(robot, obs, measured):
+def scene_problems(robot, obs, measured, shifts):
     """Check what the actor is told about the scene against the simulator.
 
-    measured holds the simulator's own world position of each gripper frame at
-    this observation. Returns the problems found and the figures behind them.
+    measured holds the simulator's own world positions at this observation: each
+    gripper frame and each gripper link origin. shifts holds the measured 1 cm
+    moves. Returns the problems found and the figures behind them.
     """
     import numpy as np
-    from .kinematics import ARM_JOINTS, ARM_LIMITS
+    from .kinematics import ARM_JOINTS, ARM_LIMITS, gripper_link_origin
 
     figures, problems = {}, []
     facts = robot.spec().get("scene") or {}
     if facts.get("unavailable"):
         figures["unavailable"] = facts["unavailable"]
     try:
-        robot.scene()
+        scene = robot.scene()
     except RuntimeError as error:
         return [str(error)], figures
+    have_depth = True
+    try:
+        depth = robot.depth(obs)
+    except RuntimeError as error:
+        problems.append(str(error))
+        have_depth = False
     for arm in ("left", "right"):
-        modelled = np.array(robot.to_world(arm, obs["grippers"][arm]))
-        error = 1000 * float(np.linalg.norm(modelled - measured[arm]))
-        figures[f"{arm}_gripper_model_error_mm"] = error
+        # The link origin does not depend on how the link's axes are drawn, so it
+        # is the firm test of base pose plus arm model. The gripper frame adds an
+        # assumed offset on the simulator side and is reported for information.
+        link = np.array(measured[arm + "_link"])
+        modelled = scene.to_world(arm, gripper_link_origin(obs["joints"], arm))
+        error = 1000 * float(np.linalg.norm(modelled - link))
+        figures[f"{arm}_link_model_error_mm"] = error
+        figures[f"{arm}_frame_model_error_mm"] = 1000 * float(np.linalg.norm(
+            scene.to_world(arm, obs["grippers"][arm]) - measured[arm]))
         if error > 10:
-            problems.append(f"{arm} gripper is modelled {error:.1f} mm from where Isaac has it")
+            # One run should say which quarter turn of the base would have fitted.
+            position, rotation = scene.base[arm]
+            turns = {}
+            for quarter in range(4):
+                c, s = np.cos(quarter * np.pi / 2), np.sin(quarter * np.pi / 2)
+                turned = rotation @ np.array([[c, -s, 0], [s, c, 0], [0, 0, 1]])
+                turns[quarter * 90] = 1000 * float(np.linalg.norm(
+                    position + turned @ gripper_link_origin(obs["joints"], arm) - link))
+            figures[f"{arm}_error_mm_by_extra_base_yaw_deg"] = turns
+            problems.append(f"{arm} gripper link is modelled {error:.1f} mm from where Isaac has it")
+        # The measured direction of the planned +x move gives the base heading directly.
+        moved = np.array(shifts[arm]["x"])
+        told = scene.base[arm][1][:, 0]
+        heading = float(np.degrees(np.arctan2(told[0]*moved[1] - told[1]*moved[0], told[:2] @ moved[:2])))
+        figures[f"{arm}_base_heading_error_deg"] = heading
+        if abs(heading) > 10:
+            problems.append(f"{arm} base heading is off by {heading:.0f} degrees")
         names = facts.get(f"{arm}_joint_names")
         if names != ARM_JOINTS + ["gripper"]:
             problems.append(f"{arm} joint order is {names}")
@@ -112,10 +141,26 @@ def scene_problems(robot, obs, measured):
                      if low < sim_low - 0.02 or high > sim_high + 0.02]
             if loose:
                 problems.append(f"{arm} planner limits exceed Isaac's for {loose}")
-    try:
-        points, _ = robot.cloud(obs, stride=8)
-    except RuntimeError as error:
-        return problems + [str(error)], figures
+        if have_depth:
+            # Camera registration: the arm must appear where the camera model says,
+            # and depth there must lead back to the arm. The visible surface is the
+            # top of the gripper, so a few centimetres of difference is expected.
+            u, v, _ = scene.pixel(link)
+            figures[f"{arm}_link_pixel"] = [float(u), float(v)]
+            if not (0 <= u < depth.shape[1] and 0 <= v < depth.shape[0]):
+                problems.append(f"{arm} gripper projects outside the overhead image at ({u:.0f}, {v:.0f})")
+                continue
+            try:
+                gap = 1000 * float(np.linalg.norm(np.array(robot.locate(obs, u, v)) - link))
+            except ValueError as error:
+                problems.append(f"{arm} gripper pixel: {error}")
+                continue
+            figures[f"{arm}_link_depth_gap_mm"] = gap
+            if gap > 100:
+                problems.append(f"depth at the {arm} gripper's pixel is {gap:.0f} mm from the gripper")
+    if not have_depth:
+        return problems, figures
+    points, _ = scene.cloud(depth, stride=8)
     figures["depth_readings"] = len(points)
     if len(points) < 1000:
         return problems + ["the depth image has too few readings"], figures
@@ -147,7 +192,7 @@ def measure_lift(robot, output):
                     for i, (name, _) in enumerate(MOVES)}
               for arm in ("left", "right")}
     print("Isaac measured displacement XYZ (mm):", shifts, flush=True)
-    scene_issues, figures = scene_problems(robot, settled, trace[steps[0]])
+    scene_issues, figures = scene_problems(robot, settled, trace[steps[0]], shifts)
     print("Scene check:", figures, flush=True)
     (output / "lift.json").write_text(json.dumps({**shifts, "scene": figures}))
     robot.submit(obs["frame"], [target])
