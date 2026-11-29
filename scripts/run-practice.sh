@@ -35,7 +35,7 @@ for rule in "-d 169.254.169.254 -j REJECT" "-o lo -p tcp ! --dport 8765 -j REJEC
   sudo iptables -C OUTPUT -m owner --uid-owner laundryactor $rule 2>/dev/null ||
     sudo iptables -I OUTPUT -m owner --uid-owner laundryactor $rule
 done
-uv run --locked python -m laundry_robot.bridge --garment Top_Long_Seen_0 --seed 0 --budget 3000 --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
+uv run --locked python -m laundry_robot.bridge --garment Top_Long_Seen_0 --seed 0 --budget 1500 --episodes 4 --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
 bridge=$!
 sim=""
 cleanup() {
@@ -56,4 +56,4 @@ bash scripts/run-agent-sim.sh "$out/episode.jsonl.sim-url" > "$out/sim.log" 2>&1
 sim=$!
 # Use the actor's own uid; no cloud keys in its environment. Only that uid can
 # enter the workspace. The two paths are ones the trial must find unreadable.
-printf '%s\n' "$key" | timeout 72m sudo -u laundryactor -H env -i -C "$actor_dir/workspace" HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/bin:/bin" "$actor_dir/venv/bin/python" run_trial.py "$out" "$root"
+printf '%s\n' "$key" | timeout 102m sudo -u laundryactor -H env -i -C "$actor_dir/workspace" HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/bin:/bin" "$actor_dir/venv/bin/python" run_trial.py "$out" "$root"

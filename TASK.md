@@ -20,15 +20,17 @@ The simulator is paused whenever you hold an observation. Thinking, planning and
 |---|---|
 | `frame` | Identifier to pass to `submit` |
 | `step`, `remaining` | Steps taken and steps left in the episode |
+| `episode`, `episodes_left` | Which episode this is, counting from 0, and how many more you may start |
 | `joints` | 12 measured angles in radians, left arm then right. Within each arm: shoulder pan, shoulder lift, elbow flex, wrist flex, wrist roll, gripper |
 | `grippers` | Modelled XYZ, in that arm's own base frame, of the point between each gripper's jaws near the fingertips |
 | `grippers_world` | The same positions in the shared world frame |
+| `effort`, `gripper_load` | Torque each joint's motor is applying, in newton metres, in the same order as `joints`. `gripper_load` picks out the two grippers |
 | `images` | The three camera frames, read with `r.photo` |
 | `depth` | The overhead depth image, read with `r.depth` |
 | `stall_seconds_left` | Time before the simulator gives up waiting for your next submission |
 | `session_seconds_left` | Time before your session is stopped |
 
-`r.spec()` returns the fixed facts: the action budget, the longest chunk, joint order and limits including the gripper's, units, frames, and under `scene` where the arm bases and the overhead camera are.
+`r.spec()` returns the fixed facts: the action budget per episode, the number of episodes, the longest chunk, joint order and limits including the gripper's, units, frames, and under `scene` where the arm bases and the overhead camera are.
 
 ## Seeing in 3D
 
@@ -42,6 +44,8 @@ There is one world frame in metres with z up. The overhead camera is calibrated 
 | `r.cloud(obs, stride=4)` | World points for the whole depth image, and the pixel each came from |
 | `r.to_base(arm, [x, y, z])` | A world point in that arm's base frame, ready for `ik_to` or `cartesian_path` |
 | `r.to_world(arm, [x, y, z])` | The reverse |
+| `r.table_height(obs)` | World z of the table top, taken from the depth image |
+| `r.wrist_pixel(obs, arm, [x, y, z])` | Column and row where a world point appears in that arm's wrist image for this frame |
 
 ```python
 spot = r.locate(obs, 250, 300)                     # a point on the cloth, in world metres
@@ -49,7 +53,7 @@ above = [spot[0], spot[1], spot[2] + 0.08]
 rows = r.cartesian_path(obs["joints"], {"left": r.to_base("left", above)}, 60)
 ```
 
-The wrist cameras have no depth and no calibration, and their image refreshes only every third step. An arm in the overhead view hides what is under it. To tell the arms apart in the `top` image, look up `r.pixel(obs["grippers_world"]["left"])`.
+The wrist cameras have no depth, and their image refreshes only every third step, so hold still for a few steps before trusting one. An arm in the overhead view hides what is under it. To tell the arms apart in the `top` image, look up `r.pixel(obs["grippers_world"]["left"])`.
 
 ## Acting
 
@@ -57,15 +61,15 @@ The wrist cameras have no depth and no calibration, and their image refreshes on
 
 The joints follow a target with a lag of a few steps, so a row is a command, not a guarantee. Fast motion drags and flings cloth. One step is 1/90 s of simulated time and takes roughly a third of a second to run, so a 300-row chunk takes about two minutes. Keep single shell commands well under five minutes.
 
-The gripper is the sixth angle of each arm. Larger angles should open the jaw; confirm with a small test. There is no force or contact signal. To judge a grasp, compare the measured gripper angle with what you commanded, since a jaw closed on cloth stops short, then lift a little and look. Build smooth motions from these planners, which compute rows without moving anything:
+The gripper is the sixth angle of each arm. Larger angles should open the jaw; confirm with a small test. There is no contact sensor. Two indirect signs of a grasp are `gripper_load`, the torque the gripper motor is applying, and the gap between the measured gripper angle and the one you commanded. Thin cloth may move either only slightly, so compare against a close on nothing, then lift a little and look. Build smooth motions from these planners, which compute rows without moving anything:
 
 | Call | Result |
 |---|---|
-| `r.fk(joints, arm)` | Modelled gripper `position` and 3x3 `orientation` for any 12-angle pose |
-| `r.ik_to(joints, arm, [x, y, z])` | One 12-angle target placing that gripper at a position |
+| `r.fk(joints, arm)` | Modelled gripper `position`, 3x3 `orientation`, `tilt` and `roll` for any 12-angle pose |
+| `r.ik_to(joints, arm, [x, y, z], tilt=None, roll=None)` | One 12-angle target placing that gripper at a position, optionally at a set tilt and roll |
 | `r.ik(obs, arm, [dx, dy, dz])` | One 12-angle target displacing that gripper, e.g. `[0, 0, 0.01]` for 1 cm up |
 | `r.joint_path(start, end, steps)` | Rows easing all joints from one pose to another |
-| `r.cartesian_path(joints, {"left": [x, y, z]}, steps)` | Rows carrying one or both grippers in straight lines |
+| `r.cartesian_path(joints, {"left": [x, y, z]}, steps, tilt=None, roll=None)` | Rows carrying one or both grippers in straight lines, holding tilt and roll if given |
 
 ```python
 goal = [obs["grippers"]["left"][0] + 0.05, obs["grippers"]["left"][1], 0.06]
@@ -73,7 +77,16 @@ rows = r.cartesian_path(obs["joints"], {"left": goal}, 40)
 obs = r.submit(obs["frame"], rows + [rows[-1]] * 5)   # hold briefly to settle
 ```
 
-Planning uses a position-only model of the arm. It preserves both gripper commands and the other arm. It does not control which way the jaws point: wrist orientation falls out of the solution and changes along a path, so check `r.fk(...)["orientation"]` or set the wrist joints yourself. It knows nothing of the table, the cloth, collisions or lag. Use measured joints, the cameras and depth to check what actually happened.
+Each arm has five joints, so beside position a goal can fix two more things. `tilt` is the angle in radians of the gripper's forward axis from straight down: 0 points the fingertips straight down, π/2 is level and pointing away from the arm's base, and negative values lean back toward the base. `roll` is the wrist roll joint angle, which turns the jaws about that forward axis. Left out, each falls out of the solution and changes along a path. Not every position can be reached at every tilt; the planner raises when it cannot. Holding tilt makes planning slower, about 25 ms per row for each arm.
+
+```python
+base = r.to_base("left", above)
+down = r.ik_to(obs["joints"], "left", base, tilt=0, roll=0)        # fingertips straight down
+rows = r.joint_path(obs["joints"], down, 60)
+rows += r.cartesian_path(down, {"left": [base[0], base[1], base[2] - 0.07]}, 40, tilt=0, roll=0)
+```
+
+Planning preserves both gripper commands and the other arm. It knows nothing of the table, the cloth, collisions or lag. Use measured joints, the cameras and depth to check what actually happened.
 
 You can write, run and revise your own code throughout the episode. Building your own motion and checking functions on top of these calls is expected.
 
@@ -89,6 +102,10 @@ A fold is judged automatically from where a few landmarks on the garment end up.
 
 When the fold is judged complete the episode ends with a done response whose reason is `success`. A good fold stays in place on its own once you let go of it.
 
-The episode ends when `remaining` reaches zero. It also ends if no targets arrive before `stall_seconds_left` runs out, so submit at least every 6 minutes; a one-step hold is enough.
+An episode also ends when `remaining` reaches zero, and with reason `simulator_unstable` if the physics breaks down and the joint readings stop being physical. Slow down and avoid pressing the arms into the table when that happens.
+
+A session may give you more than one episode. `obs = r.reset()` abandons the current episode and starts the next with the same garment laid out as it was at the start, the arms at rest and a full `remaining`. Use it when the garment is in a worse state than a fresh start, or after an episode ends. It raises when `episodes_left` is zero. Files in `work/` and anything you have learned carry over; the garment's state does not.
+
+The session ends if no targets arrive before `stall_seconds_left` runs out, so submit at least every 6 minutes; a one-step hold is enough. Between episodes the same clock runs until you call `r.reset()`.
 
 During practice, anything you want available next time can go in `work/`. Choose the names, formats and layout yourself. Each held-out trial gets its own copy. Use only the public Robot interface for sensing and acting.

@@ -6,7 +6,7 @@ from pathlib import Path
 import subprocess
 from threading import Thread
 
-from .bridge import Episode, server_for
+from .bridge import Session, server_for
 from .client import Robot
 
 BUDGET = 12
@@ -175,15 +175,84 @@ def scene_problems(robot, obs, measured, shifts):
     return problems, figures
 
 
+def extras_problems(robot, obs, measured):
+    """Check motor load, wrist camera poses, gripper tilt and table height readings."""
+    import numpy as np
+    from .kinematics import gripper_link_origin
+
+    figures, problems = {}, []
+    scene = robot.scene()
+    effort = obs.get("effort")
+    if not (isinstance(effort, list) and len(effort) == 12 and np.isfinite(effort).all()):
+        problems.append(f"joint effort is not 12 finite numbers: {effort}")
+    else:
+        figures["effort_nm"] = effort
+    for arm in ("left", "right"):
+        link, frame = np.array(measured[arm + "_link"]), np.array(measured[arm])
+        # Gripper tilt: the model's forward direction against the simulator's.
+        told = scene.to_world(arm, obs["grippers"][arm]) - scene.to_world(
+            arm, gripper_link_origin(obs["joints"], arm))
+        seen = frame - link
+        angle = float(np.degrees(np.arccos(np.clip(
+            told @ seen / (np.linalg.norm(told) * np.linalg.norm(seen)), -1, 1))))
+        figures[f"{arm}_forward_axis_error_deg"] = angle
+        if angle > 2:
+            problems.append(f"{arm} gripper points {angle:.1f} degrees from where the model has it")
+        pose = (obs.get("wrist_cameras") or {}).get(arm)
+        try:
+            pixel = robot.wrist_pixel(obs, arm, frame)
+            gap = float(np.linalg.norm(np.array(pose["position"]) - link))
+        except (RuntimeError, ValueError, TypeError, KeyError) as error:
+            problems.append(f"{arm} wrist camera: {error}")
+            continue
+        figures[f"{arm}_wrist_camera_to_gripper_m"] = gap
+        figures[f"{arm}_gripper_tip_in_wrist_image"] = pixel
+        if not np.isfinite(pixel).all() or gap > 0.2:
+            problems.append(f"{arm} wrist camera is reported {gap:.2f} m from its gripper")
+    try:
+        figures["table_height_m"] = robot.table_height(obs)
+    except (RuntimeError, ValueError) as error:
+        problems.append(f"table height: {error}")
+    return problems, figures
+
+
+def reset_problems(robot, first, log):
+    """Start a second episode and compare its start with the first one's."""
+    import numpy as np
+
+    figures, problems = {}, []
+    obs = robot.reset()
+    if obs.get("done") or obs.get("episode") != 1 or obs.get("step") != 0:
+        return [f"reset did not start a second episode: { {k: obs.get(k) for k in ('done', 'reason', 'episode', 'step')} }"], figures
+    drift = float(np.abs(np.subtract(obs["joints"], first["joints"])).max())
+    figures["reset_joint_difference_rad"] = drift
+    if drift > 0.05:
+        problems.append(f"arms restart {drift:.2f} rad from where the first episode began")
+    poses = [event["garment_info"]["object_initial_pose"] for event in
+             map(json.loads, Path(log).read_text().splitlines())
+             if event["event"] == "reset" and event.get("garment_info")]
+    figures["garment_start_poses"] = poses
+    if len(poses) != 2 or poses[0].keys() != poses[1].keys() or any(
+            np.abs(np.subtract(poses[0][k], poses[1][k])).max() > 1e-3 for k in poses[0]):
+        problems.append("the garment's start pose differs between the two episodes")
+    try:
+        before, after = robot.depth(first), robot.depth(obs)
+        both = (before > 0) & (after > 0)
+        figures["reset_depth_changed_share"] = float((np.abs(before - after)[both] > 0.02).mean())
+    except RuntimeError:
+        pass  # Missing depth is reported by the scene check.
+    return problems, figures
+
+
 def measure_lift(robot, output):
-    obs = robot.observe()
+    first = obs = robot.observe()
     obs = robot.submit(obs["frame"], [obs["joints"]] * SETTLE)
     settled = obs
     steps = [obs["step"]]
     for _, delta in MOVES:
         target = obs["joints"].copy()
-        for arm, first in (("left", 0), ("right", 6)):
-            target[first:first+6] = robot.ik(obs, arm, delta)[first:first+6]
+        for arm, start in (("left", 0), ("right", 6)):
+            target[start:start+6] = robot.ik(obs, arm, delta)[start:start+6]
         obs = robot.submit(obs["frame"], [target] * CHUNK)
         steps.append(obs["step"])
     trace = list(map(json.loads, (output / "positions.jsonl").read_text().splitlines()))
@@ -193,10 +262,16 @@ def measure_lift(robot, output):
               for arm in ("left", "right")}
     print("Isaac measured displacement XYZ (mm):", shifts, flush=True)
     scene_issues, figures = scene_problems(robot, settled, trace[steps[0]], shifts)
+    extra_issues, extra = extras_problems(robot, settled, trace[steps[0]])
+    figures.update(extra)
     print("Scene check:", figures, flush=True)
-    (output / "lift.json").write_text(json.dumps({**shifts, "scene": figures}))
-    robot.submit(obs["frame"], [target])
-    problems = lift_problems(shifts) + scene_issues
+    end = robot.submit(obs["frame"], [target])
+    reset_issues, reset = reset_problems(robot, first, output / "episode.jsonl")
+    if end.get("reason") != "budget":
+        reset_issues.append(f"the first episode ended with {end.get('reason')}, not its budget")
+    print("Reset check:", {k: v for k, v in reset.items()}, flush=True)
+    (output / "lift.json").write_text(json.dumps({**shifts, "scene": figures, "reset": reset}))
+    problems = lift_problems(shifts) + scene_issues + extra_issues + reset_issues
     if problems:
         raise RuntimeError("Planner check failed: " + "; ".join(problems))
 
@@ -209,7 +284,8 @@ def main():
     output = args.output.resolve()
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     with (output / "episode.jsonl").open("x") as log, (output / "sim.log").open("x") as sim_log:
-        episode = Episode("Top_Long_Seen_0", "top_long", 0, LIFT_BUDGET if args.lift else BUDGET, log)
+        episode = Session("Top_Long_Seen_0", "top_long", 0, LIFT_BUDGET if args.lift else BUDGET,
+                          log, episodes=2 if args.lift else 1)
         with server_for(episode, 0) as server:
             url = f"http://127.0.0.1:{server.server_port}"
             env = dict(os.environ, LAUNDRY_SIM_URL=server.simulator_url)
@@ -232,6 +308,8 @@ def main():
                     measure_lift(Robot(url), output)
                 else:
                     measure(Robot(url), output)
+                with episode.changed:
+                    episode.finish("check_complete")
                 if sim.wait(timeout=90):
                     raise RuntimeError(f"Simulator failed. Inspect {sim_log.name}")
             finally:

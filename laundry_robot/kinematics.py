@@ -1,4 +1,4 @@
-"""Position-only kinematics in the SO-101 arm base frame. Geometry is from LeHome's
+"""Kinematics in the SO-101 arm base frame, whose z axis is vertical. Geometry is from LeHome's
 asset_challenge/robots/so101_new_calib.urdf, base_link to gripper_frame_link.
 Source URDF SHA-256: 3a65d2d35e68a8d2f0c2cc176d19b884506543c93ba72980145b80abe276022c.
 """
@@ -22,6 +22,7 @@ _limits = np.array([j["limits"] for j in _chain if "limits" in j]).T
 ARM_JOINTS = [j["name"] for j in _chain if "limits" in j]
 ARM_LIMITS = _limits.T.tolist()
 STARTS = {"left": 0, "right": 6}
+_TILT_ARM = 0.1  # metres of position error weighed the same as one radian of tilt
 
 
 def _tip_and_jacobian(q, with_basis=False):
@@ -62,26 +63,83 @@ def gripper_link_origin(joints, arm):
     return _tip_and_jacobian(target[start:start + 5], with_basis=True)[2][4]
 
 
-def absolute_target(joints, arm, goal):
-    """Return a 12-angle target placing the gripper frame at goal, or raise."""
+def _tilt_parts(q):
+    """Vertical and outward parts of the gripper's forward axis for five arm angles."""
+    forward = _tip_and_jacobian(q, with_basis=True)[1][:, 2]
+    # With every joint but the pan at zero the forward axis is level and points
+    # away from the base, which gives the outward direction for this pan angle.
+    outward = _tip_and_jacobian([q[0], 0, 0, 0, 0], with_basis=True)[1][:, 2]
+    return forward[2], forward @ outward
+
+
+def gripper_tilt(joints, arm):
+    """Angle in radians of the gripper's forward axis from straight down.
+
+    Positive leans the fingertips away from the arm's base, negative toward it.
+    """
+    target, start = _checked(joints, arm)
+    vertical, outward = _tilt_parts(target[start:start + 5])
+    return float(np.arctan2(outward, -vertical))
+
+
+def absolute_target(joints, arm, goal, tilt=None, roll=None):
+    """Return a 12-angle target placing the gripper frame at goal, or raise.
+
+    The arm has five joints, so beside position it can hold two more things:
+    tilt, the angle of the gripper's forward axis from straight down (0 points
+    down, pi/2 is level and pointing away from the base, negative leans back
+    toward the base), and roll, the wrist roll joint angle. Either may be left
+    free.
+    """
     target, start = _checked(joints, arm)
     goal = np.asarray(goal, dtype=float)
     if goal.shape != (3,) or not np.isfinite(goal).all():
         raise ValueError("expected a finite 3-vector in metres")
+    free = 5
+    if roll is not None:
+        if not _limits[0, 4] <= roll <= _limits[1, 4]:
+            raise ValueError("roll is outside the wrist roll joint's limits")
+        target[start + 4] = roll
+        free = 4
+    if tilt is not None:
+        if not -np.pi <= tilt <= np.pi:
+            raise ValueError("tilt is an angle between -pi and pi")
+        # Scaled so 0.5 mm of residual is 5 milliradians of tilt.
+        goal = np.append(goal, [-np.cos(tilt) * _TILT_ARM, np.sin(tilt) * _TILT_ARM])
+    low, high = _limits[0, :free], _limits[1, :free]
+
+    def reach(q):
+        full = np.append(q, target[start + free:start + 5])
+        if tilt is None:
+            tip, jac = _tip_and_jacobian(full)
+            return tip, jac[:, :free]
+        tip = _tip_and_jacobian(full, with_basis=True)[0]
+        return np.append(tip, np.multiply(_tilt_parts(full), _TILT_ARM)), None
+
+    def jacobian(q, value):
+        columns = []
+        for i in range(free):
+            moved = q.copy()
+            moved[i] += 1e-6
+            columns.append((reach(moved)[0] - value) / 1e-6)
+        return np.array(columns).T
+
     # Solve from the present pose first so the answer stays near it. A few fixed
     # other starting poses rescue goals where that search stops at a joint limit.
-    seeds = [target[start:start + 5].copy(), np.zeros(5),
-             *np.random.default_rng(0).uniform(_limits[0], _limits[1], (6, 5))]
+    seeds = [target[start:start + free].copy(), np.zeros(free),
+             *np.random.default_rng(0).uniform(low, high, (6, free))]
     for q in seeds:
         for _ in range(300):
-            tip, jac = _tip_and_jacobian(q)
-            residual = goal - tip
+            value, jac = reach(q)
+            residual = goal - value
             if np.linalg.norm(residual) <= 0.0005:
-                target[start:start + 5] = q
+                target[start:start + free] = q
                 return target.tolist()
-            dq = jac.T @ np.linalg.solve(jac @ jac.T + 1e-4 * np.eye(3), residual)
-            q[:] = np.clip(q + np.clip(dq, -0.08, 0.08), *_limits)
-    raise ValueError("could not reach the requested position to within 0.5 mm in the arm model")
+            if jac is None:
+                jac = jacobian(q, value)
+            dq = np.linalg.solve(jac.T @ jac + 1e-4 * np.eye(free), jac.T @ residual)
+            q[:] = np.clip(q + np.clip(dq, -0.08, 0.08), low, high)
+    raise ValueError("could not reach the requested pose to within 0.5 mm in the arm model")
 
 
 def relative_target(joints, arm, delta):
@@ -105,19 +163,29 @@ def joint_path(start, end, steps, ease=True):
     return [(a + (b - a) * t).tolist() for t in _ease(int(steps), ease)]
 
 
-def cartesian_path(joints, goals, steps, ease=True):
-    """Rows carrying one or both grippers in straight lines to base-frame goals."""
+def cartesian_path(joints, goals, steps, ease=True, tilt=None, roll=None):
+    """Rows carrying one or both grippers in straight lines to base-frame goals.
+
+    tilt and roll, each a number for every arm moved or a dict by arm, are held
+    at every row; see absolute_target.
+    """
     if not goals or set(goals) - set(STARTS) or int(steps) < 1:
         raise ValueError("goals maps left and/or right to an XYZ position; steps is at least 1")
+
+    def held(value, arm):
+        return value.get(arm) if isinstance(value, dict) else value
+
     current = np.array(joints, dtype=float).tolist()
     begin = {arm: gripper_pose(current, arm)[0] for arm in goals}
     rows = []
     for t in _ease(int(steps), ease):
         for arm, goal in goals.items():
-            current = absolute_target(current, arm, begin[arm] + (np.asarray(goal, dtype=float) - begin[arm]) * t)
+            point = begin[arm] + (np.asarray(goal, dtype=float) - begin[arm]) * t
+            current = absolute_target(current, arm, point, held(tilt, arm), held(roll, arm))
         previous = rows[-1] if rows else joints
         if np.abs(np.subtract(current, previous)).max() > 0.5:
             raise ValueError("no smooth straight-line path: a joint would jump more than 0.5 rad "
-                             "in one step; use more steps or go through an intermediate pose")
+                             "in one step; use more steps, or first move to the starting tilt "
+                             "and roll with joint_path")
         rows.append(current)
     return rows

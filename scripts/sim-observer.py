@@ -1,5 +1,5 @@
-"""Run upstream evaluation, adding overhead depth and the fixed scene calibration
-to what the simulator sends the bridge. With LAUNDRY_LIFT_TRACE set, also record
+"""Run upstream evaluation, adding overhead depth, the fixed scene calibration,
+joint motor torque and wrist camera poses to what the simulator sends the bridge. With LAUNDRY_LIFT_TRACE set, also record
 simulation-measured gripper positions for the planner check."""
 import base64
 import json
@@ -70,6 +70,10 @@ def launch_with_observer(args):
         record("top_camera_position", lambda: camera.data.pos_w[0].tolist())
         record("top_camera_quat_ros_wxyz", lambda: camera.data.quat_w_ros[0].tolist())
         record("top_camera_intrinsics", lambda: camera.data.intrinsic_matrices[0].tolist())
+        for side in ("left", "right"):
+            wrist = getattr(env, side + "_camera")
+            record(side + "_wrist_camera_intrinsics",
+                   lambda: wrist.data.intrinsic_matrices[0].tolist())
         if unavailable:
             facts["unavailable"] = unavailable
         return facts
@@ -89,6 +93,20 @@ def launch_with_observer(args):
                     "shape": list(array.shape), "dtype": str(array.dtype)}
         except Exception as error:
             payload["observer_error"] = repr(error)
+        try:
+            # Motor torque per joint, left arm then right, as a real servo reports load.
+            payload["joint_effort"] = [value for side in ("left", "right")
+                                       for value in getattr(env, side + "_arm").data.applied_torque[0].tolist()]
+        except Exception as error:
+            payload["observer_error"] = "joint effort: " + repr(error)
+        try:
+            # Wrist cameras move with the arms, so their pose goes with each frame.
+            payload["wrist_cameras"] = {
+                side: {"position": getattr(env, side + "_camera").data.pos_w[0].tolist(),
+                       "quat_ros_wxyz": getattr(env, side + "_camera").data.quat_w_ros[0].tolist()}
+                for side in ("left", "right")}
+        except Exception as error:
+            payload["observer_error"] = "wrist cameras: " + repr(error)
         if trace:
             state = {}
             for side in ("left", "right"):

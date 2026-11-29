@@ -2,7 +2,9 @@
 
 Can rho-agent, working as a coding agent in a terminal, fold a garment in the LeHome simulator? A second question follows: do files the agent saves during practice help a fresh session fold an unfamiliar garment?
 
-Commands are in the [README](README.md). The agent's instructions are in [TASK.md](TASK.md). Wait for Nathan's go-ahead before launching cloud jobs.
+Commands are in the [README](README.md). Wait for Nathan's go-ahead before launching cloud jobs.
+
+This experiment ran once, at commit `9c9d7c1`, and is closed. Its follow-up is [E002](E002-practice-with-resets-and-grasp-feedback.md), which changes the client and the agent's instructions; [TASK.md](TASK.md) now describes E002's version.
 
 | | |
 |---|---|

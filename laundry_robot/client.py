@@ -27,8 +27,19 @@ class Robot:
 
     def observe(self):
         """Current paused frame, with each gripper's modelled pose and the time left."""
-        obs = self._post("/actor/observe", {})
+        return self._annotate(self._post("/actor/observe", {}))
+
+    def reset(self):
+        """Abandon this episode and start the next from the same garment start.
+
+        Returns the new episode's first frame. Raises if no episodes are left.
+        """
+        return self._annotate(self._post("/actor/reset", {}))
+
+    def _annotate(self, obs):
         if not obs.get("done"):
+            if obs.get("effort"):
+                obs["gripper_load"] = {"left": obs["effort"][5], "right": obs["effort"][11]}
             obs["grippers"] = {arm: self.fk(obs["joints"], arm)["position"]
                                for arm in ("left", "right")}
             try:
@@ -60,8 +71,11 @@ class Robot:
             "top_camera": "640x480 pinhole. scene.top_camera_intrinsics is the 3x3 pixel "
                           "matrix. Camera axes are x right, y down, z forward. Depth is metres "
                           "along the view axis.",
-            "kinematics": "Position-only model of the arm from its URDF. It ignores "
-                          "collisions, the table, the cloth and actuator lag.",
+            "effort": "Torque each joint's motor is applying, in newton metres, in action "
+                      "order. gripper_load is the two gripper entries.",
+            "kinematics": "Model of the arm from its URDF. It ignores collisions, the table, "
+                          "the cloth and actuator lag. The arm has five joints, so a goal can "
+                          "fix position, tilt from vertical and wrist roll, and nothing more.",
         }
 
     def submit(self, frame, targets):
@@ -114,12 +128,34 @@ class Robot:
         """World points seen by the top camera and their pixels, as two arrays."""
         return self.scene().cloud(self.depth(obs), stride)
 
+    def table_height(self, obs):
+        """World z in metres of the largest level surface the top camera sees."""
+        import numpy as np
+        z = self.cloud(obs, 2)[0][:, 2]
+        counts, edges = np.histogram(z, np.arange(z.min(), z.max() + 0.004, 0.002))
+        peak = counts.argmax()
+        return float(z[(z >= edges[peak] - 0.002) & (z <= edges[peak + 1] + 0.002)].mean())
+
+    def wrist_pixel(self, obs, arm, point):
+        """(column, row) of a world point in that arm's wrist image, as posed in this frame."""
+        import numpy as np
+        from .scene import _rotation
+        pose = (obs.get("wrist_cameras") or {}).get(arm)
+        k = (self._post("/actor/spec", {}).get("scene") or {}).get(f"{arm}_wrist_camera_intrinsics")
+        if not pose or not k:
+            raise RuntimeError("this simulator reported no wrist camera calibration")
+        x, y, z = _rotation(pose["quat_ros_wxyz"]).T @ (np.asarray(point, dtype=float) - pose["position"])
+        if z <= 0:
+            raise ValueError("point is behind that wrist camera")
+        return [k[0][0] * x / z + k[0][2], k[1][1] * y / z + k[1][2]]
+
     @staticmethod
     def fk(joints, arm):
-        """Modelled gripper position (m) and 3x3 orientation for a 12-angle pose."""
-        from .kinematics import gripper_pose
+        """Modelled gripper position (m), 3x3 orientation, tilt and roll for a 12-angle pose."""
+        from .kinematics import STARTS, gripper_pose, gripper_tilt
         position, orientation = gripper_pose(joints, arm)
-        return {"position": position.tolist(), "orientation": orientation.tolist()}
+        return {"position": position.tolist(), "orientation": orientation.tolist(),
+                "tilt": gripper_tilt(joints, arm), "roll": joints[STARTS[arm] + 4]}
 
     @staticmethod
     def ik(obs, arm, delta):
@@ -128,10 +164,15 @@ class Robot:
         return relative_target(obs["joints"], arm, delta)
 
     @staticmethod
-    def ik_to(joints, arm, position):
-        """Plan a 12-angle target placing that gripper at a base-frame XYZ position."""
+    def ik_to(joints, arm, position, tilt=None, roll=None):
+        """Plan a 12-angle target placing that gripper at a base-frame XYZ position.
+
+        tilt is the gripper's angle from straight down in radians: 0 points down,
+        pi/2 is level pointing away from the base. roll is the wrist roll joint
+        angle. Leave either out to let the planner choose it.
+        """
         from .kinematics import absolute_target
-        return absolute_target(joints, arm, position)
+        return absolute_target(joints, arm, position, tilt, roll)
 
     @staticmethod
     def joint_path(start, end, steps, ease=True):
@@ -140,10 +181,14 @@ class Robot:
         return joint_path(start, end, steps, ease)
 
     @staticmethod
-    def cartesian_path(joints, goals, steps, ease=True):
-        """Rows moving grippers in straight lines, e.g. goals={"left": [x, y, z]}."""
+    def cartesian_path(joints, goals, steps, ease=True, tilt=None, roll=None):
+        """Rows moving grippers in straight lines, e.g. goals={"left": [x, y, z]}.
+
+        tilt and roll are held at every row: one number for all arms moved, or a
+        dict by arm. Planning takes about 25 ms per row and arm when tilt is held.
+        """
         from .kinematics import cartesian_path
-        return cartesian_path(joints, goals, steps, ease)
+        return cartesian_path(joints, goals, steps, ease, tilt, roll)
 
     @staticmethod
     def photo(obs, camera, path):

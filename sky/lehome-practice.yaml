@@ -26,4 +26,4 @@ run: |
     tail -45 "$out/sim.log" | sed -E 's@/sim/[A-Za-z0-9_-]+@/sim/REDACTED@g'
     exit 1
   fi
-  timeout 85m bash scripts/run-practice.sh
+  timeout 115m bash scripts/run-practice.sh

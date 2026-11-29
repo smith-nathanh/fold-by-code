@@ -1,4 +1,4 @@
-"""One LeHome remote-policy episode, shared by sequential terminal clients."""
+"""One LeHome remote-policy session, shared by sequential terminal clients."""
 import argparse
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -16,11 +16,18 @@ from uuid import uuid4
 MAX_CHUNK = 300
 
 
-class Episode:
-    def __init__(self, garment, kind, seed, budget, log, timeout=500):
+# No arm joint can pass 2.8 rad. A reading beyond this means the physics diverged.
+MAX_JOINT_READING = 4.0
+
+
+class Session:
+    """One garment and seed, attempted over one or more episodes from the same start."""
+
+    def __init__(self, garment, kind, seed, budget, log, timeout=500, episodes=1):
         self.task = dict(garment_name=garment, garment_type=kind, seed=seed,
                          ep_idx=0, stop_on_success=True)
         self.budget = budget
+        self.episodes = episodes
         self.log = log
         self.timeout = timeout
         self.changed = Condition()
@@ -31,35 +38,64 @@ class Episode:
         self.scene = None
         self.observer_error = None
         self.pending = deque()
+        self.episode = 0
         self.steps = 0
-        self.ended = None
+        self.episode_ended = None  # why this episode stopped; None while it runs
+        self.next_wanted = False
+        self.ended = None  # why the whole session stopped
         self.start = monotonic()
 
     def record(self, **event):
         self.log.write(json.dumps(dict(elapsed_s=monotonic()-self.start, **event)) + "\n")
         self.log.flush()
 
-    def finish(self, reason):
-        if self.ended is None:
-            self.ended = reason
+    def finish_episode(self, reason, session_over=False):
+        if self.episode_ended is None:
+            self.episode_ended = reason
             self.pending.clear()
             self.frame = None
+            self.record(event="episode_end", episode=self.episode, reason=reason,
+                        targets_issued=self.steps)
+        if self.ended is None and (session_over or self.episode + 1 >= self.episodes):
+            self.ended = reason
             self.record(event="end", reason=reason, targets_issued=self.steps)
-            self.changed.notify_all()
+        self.changed.notify_all()
+
+    def finish(self, reason):
+        self.finish_episode(reason, session_over=True)
+
+    def status(self):
+        return {"done": True, "reason": self.episode_ended, "targets_issued": self.steps,
+                "episode": self.episode,
+                "episodes_left": 0 if self.ended else self.episodes - self.episode - 1}
 
     def handle(self, path, data):
         with self.changed:
             if path == "/actor/observe":
-                if not self.changed.wait_for(lambda: self.frame or self.ended, self.timeout):
+                if not self.changed.wait_for(lambda: self.frame or self.episode_ended, self.timeout):
                     raise TimeoutError("no simulator observation arrived")
                 if self.frame is None:
-                    return {"done": True, "reason": self.ended, "targets_issued": self.steps}
+                    return self.status()
                 waited = monotonic() - self.frame_at
                 return {**self.frame, "stall_seconds_left": round(self.timeout - waited, 1)}
             if path == "/actor/spec":
-                return {"action_budget": self.budget, "max_chunk": MAX_CHUNK,
+                return {"action_budget": self.budget, "episodes": self.episodes,
+                        "max_chunk": MAX_CHUNK,
                         "stall_timeout_s": self.timeout, "cameras": ["top", "left", "right"],
                         "scene": self.scene}
+            if path == "/actor/reset":
+                if self.ended or self.episode + 1 >= self.episodes:
+                    raise ValueError("no episodes left in this session")
+                wanted = self.episode + 1
+                self.finish_episode("reset")
+                self.next_wanted = True
+                self.changed.notify_all()
+                if not self.changed.wait_for(
+                        lambda: self.ended or (self.episode == wanted and self.frame), self.timeout):
+                    raise TimeoutError("the simulator did not start the next episode")
+                if self.frame is None:
+                    return self.status()
+                return {**self.frame, "stall_seconds_left": self.timeout}
             if path == "/actor/submit":
                 if self.frame is None or data.get("frame") != self.frame["frame"]:
                     raise ValueError("frame expired or already consumed")
@@ -87,24 +123,37 @@ class Episode:
                 return {}
             if path == "/next_task":
                 if self.started:
-                    self.finish("budget" if self.steps == self.budget else "simulator_ended")
-                    return {"shutdown": True}
+                    self.finish_episode("budget" if self.steps == self.budget else "simulator_ended")
+                    # The simulator waits here, between episodes, until the actor
+                    # asks for the next one.
+                    if not self.changed.wait_for(lambda: self.ended or self.next_wanted, self.timeout):
+                        self.finish("actor_timeout")
+                    if self.ended:
+                        return {"shutdown": True}
+                    self.episode += 1
+                    self.steps = 0
+                    self.episode_ended = None
+                    self.next_wanted = False
+                    self.task["ep_idx"] = self.episode
                 self.session = session
                 self.started = True
-                self.record(event="start", task=self.task, budget=self.budget)
+                self.record(event="start", episode=self.episode, task=self.task, budget=self.budget)
                 return self.task
             if not self.started:
                 raise ValueError("simulator must request a task first")
             if path == "/reset":
-                self.record(event="reset", garment_info=data.get("garment_info"),
+                self.record(event="reset", episode=self.episode,
+                            garment_info=data.get("garment_info"),
                             augmentation_info=data.get("augmentation_info"))
                 return {}
             if path in ("/infer", "/update_check_status"):
-                checks = {key: data[key] for key in ("check_status", "check_distances") if key in data}
-                if checks:
-                    self.record(event="progress", step=self.steps, **checks)
+                names = dict(check_status="check_status", check_distances="check_distances",
+                             joints="observation.state", effort="joint_effort")
+                seen = {name: data[key] for name, key in names.items() if key in data}
+                if seen:
+                    self.record(event="progress", step=self.steps, **seen)
             if path == "/update_check_status":
-                self.finish("success")
+                self.finish_episode("success")
                 return {}
             if path != "/infer":
                 raise ValueError("unknown endpoint")
@@ -113,35 +162,47 @@ class Episode:
             if data.get("observer_error") and not self.observer_error:
                 self.observer_error = data["observer_error"]
                 self.record(event="observer_error", error=self.observer_error)
-            if self.ended or self.steps >= self.budget:
-                self.finish("budget")
+            if self.episode_ended:
+                return {"stop": True}
+            joints = data["observation.state"]
+            if not all(math.isfinite(x) and abs(x) <= MAX_JOINT_READING for x in joints):
+                # The physics diverged. Stop now; the rest of the chunk would be
+                # played into a broken simulation and the readings mean nothing.
+                self.finish_episode("simulator_unstable")
+                return {"stop": True}
+            if self.steps >= self.budget:
+                self.finish_episode("budget")
                 return {"stop": True}
             if not self.pending:
                 if self.frame is not None:
                     raise ValueError("another inference request is pending")
                 self.frame = {
-                    "frame": uuid4().hex, "step": self.steps, "remaining": self.budget-self.steps,
-                    "joints": data["observation.state"],
+                    "frame": uuid4().hex, "episode": self.episode,
+                    "episodes_left": self.episodes - self.episode - 1,
+                    "step": self.steps, "remaining": self.budget-self.steps,
+                    "joints": joints,
+                    "effort": data.get("joint_effort"),
                     "images": {name: data[f"observation.images.{name}_rgb"]
                                for name in ("top", "left", "right")},
                     "depth": data.get("top_depth"),
+                    "wrist_cameras": data.get("wrist_cameras"),
                 }
                 self.frame_at = monotonic()
                 self.changed.notify_all()
-                if not self.changed.wait_for(lambda: self.pending or self.ended, self.timeout):
+                if not self.changed.wait_for(lambda: self.pending or self.episode_ended, self.timeout):
                     self.finish("actor_timeout")
-                if self.ended:
+                if self.episode_ended:
                     return {"stop": True}
             self.steps += 1
             return {"actions": self.pending.popleft()}
 
 
-def server_for(episode, port):
+def server_for(session, port):
     simulator_prefix = "/sim/" + secrets.token_urlsafe(32)
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            if self.path in ("/actor/observe", "/actor/submit", "/actor/spec"):
+            if self.path in ("/actor/observe", "/actor/submit", "/actor/spec", "/actor/reset"):
                 route = self.path
             elif self.path.startswith(simulator_prefix + "/"):
                 route = self.path[len(simulator_prefix):]
@@ -150,7 +211,7 @@ def server_for(episode, port):
                 return
             try:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                result = episode.handle(route, body)
+                result = session.handle(route, body)
                 status = 200
             except (KeyError, ValueError, TypeError, TimeoutError) as exc:
                 status, result = 400, {"error": str(exc)}
@@ -174,17 +235,20 @@ def main():
     parser.add_argument("--garment", required=True)
     parser.add_argument("--kind", default="top_long")
     parser.add_argument("--seed", type=int, default=0)
-    parser.add_argument("--budget", type=int, default=600)
+    parser.add_argument("--budget", type=int, default=600, help="actions per episode")
+    parser.add_argument("--episodes", type=int, default=1,
+                        help="episodes the actor may run from the same start")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--log", type=Path, required=True)
     args = parser.parse_args()
-    if args.budget <= 0:
-        parser.error("--budget must be positive")
+    if args.budget <= 0 or args.episodes <= 0:
+        parser.error("--budget and --episodes must be positive")
     args.log.parent.mkdir(parents=True, exist_ok=True)
     os.umask(0o077)
     with args.log.open("x") as log:
-        episode = Episode(args.garment, args.kind, args.seed, args.budget, log)
-        with server_for(episode, args.port) as server:
+        session = Session(args.garment, args.kind, args.seed, args.budget, log,
+                          episodes=args.episodes)
+        with server_for(session, args.port) as server:
             url_file = args.log.with_suffix(args.log.suffix + ".sim-url")
             with url_file.open("x") as output:
                 output.write(server.simulator_url + "\n")
@@ -192,8 +256,8 @@ def main():
             try:
                 server.serve_forever()
             except KeyboardInterrupt:
-                with episode.changed:
-                    episode.finish("operator_interrupted")
+                with session.changed:
+                    session.finish("operator_interrupted")
             finally:
                 url_file.unlink(missing_ok=True)
 

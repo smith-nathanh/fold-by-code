@@ -24,6 +24,26 @@ class KinematicsTest(unittest.TestCase):
                 self.assertEqual(target[:start], joints[:start])
                 self.assertEqual(target[start+5:], joints[start+5:])
 
+    def test_tilt_and_roll_targets(self):
+        from laundry_robot.kinematics import cartesian_path, gripper_pose, gripper_tilt
+        # Level and pointing away from the base at the zero pose.
+        self.assertAlmostEqual(gripper_tilt([0]*12, "left"), np.pi / 2, places=4)
+        goal = [.22, .04, .06]
+        down = Robot.ik_to([0]*12, "right", goal, tilt=0, roll=.4)
+        position, orientation = gripper_pose(down, "right")
+        self.assertLess(np.linalg.norm(position - goal), .0005)
+        self.assertLess(orientation[2, 2], -.9999)  # forward axis points straight down
+        self.assertEqual(down[10], .4)
+        self.assertEqual(down[:6], [0]*6)
+        self.assertAlmostEqual(Robot.fk(down, "right")["tilt"], 0, delta=.006)
+        leaning = Robot.ik_to(down, "right", goal, tilt=.5)
+        self.assertAlmostEqual(gripper_tilt(leaning, "right"), .5, delta=.006)
+        rows = cartesian_path(down, {"right": [.26, -.03, .03]}, 20, tilt=0, roll=.4)
+        self.assertLess(max(abs(gripper_tilt(row, "right")) for row in rows), .006)
+        self.assertLess(np.linalg.norm(gripper_pose(rows[-1], "right")[0] - [.26, -.03, .03]), .0005)
+        with self.assertRaisesRegex(ValueError, "roll"):
+            Robot.ik_to([0]*12, "left", goal, roll=4)
+
     def test_unreachable_goal(self):
         with self.assertRaisesRegex(ValueError, "could not reach"):
             Robot.ik({"joints": [0]*12}, "left", [0, 0, 2])

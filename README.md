@@ -2,7 +2,7 @@
 
 Train and evaluate a two-arm policy that can eventually extract one garment, spread it, fold it, and place it on a stack. The first reproducible target is a fold from a single flat garment in the LeHome simulator. No physical arms are required.
 
-The current experiment and its design decisions are in [E001: rho-agent folding a garment in LeHome](E001-rho-agent-on-lehome.md).
+The current experiment is [E002: practice with resets and grasp feedback](E002-practice-with-resets-and-grasp-feedback.md). The design decisions and the first run are in [E001: rho-agent folding a garment in LeHome](E001-rho-agent-on-lehome.md).
 
 ## Local checkpoint
 

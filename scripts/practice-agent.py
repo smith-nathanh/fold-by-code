@@ -14,9 +14,9 @@ import subprocess
 
 # scripts/run-practice.sh and sky/lehome-practice.yaml allow for MAX_WALL_MINUTES
 # plus simulator start-up; raise their timeouts together with this one.
-MAX_COST_USD = 8  # Overnight API budget is $10 in total; leaves room for overshoot.
-MAX_WALL_MINUTES = 60
-MAX_TURNS = 200
+MAX_COST_USD = 8
+MAX_WALL_MINUTES = 90
+MAX_TURNS = 300
 
 PREFLIGHT = """
 import glob, os, socket, sys
@@ -86,7 +86,8 @@ async def main():
         deadline_unix=time.time() + MAX_WALL_MINUTES * 60, max_model_calls=MAX_TURNS,
         max_cost_usd=MAX_COST_USD)))
     result = await session.run(
-        "Read TASK.md and fold the garment. This is your first practice trial. "
+        "Read TASK.md and fold the garment. This is a practice session with several "
+        "episodes from the same start; r.spec() says how many. "
         f"You have at most {MAX_WALL_MINUTES} minutes, {MAX_TURNS} model calls and "
         f"${MAX_COST_USD} of model spend. The session stops without warning at whichever "
         "comes first, so save anything worth keeping to work/ as you go.",

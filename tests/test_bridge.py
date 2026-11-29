@@ -6,7 +6,7 @@ from threading import Thread
 import unittest
 
 from laundry_robot import Robot
-from laundry_robot.bridge import Episode, server_for
+from laundry_robot.bridge import Session, server_for
 
 
 def observation():
@@ -18,7 +18,7 @@ def observation():
 class BridgeTest(unittest.TestCase):
     def test_localhost_episode(self):
         trace = io.StringIO()
-        episode = Episode("shirt", "top_long", 7, 4, trace, timeout=3)
+        episode = Session("shirt", "top_long", 7, 4, trace, timeout=3)
         with server_for(episode, 0) as server:
             listener = Thread(target=server.serve_forever)
             listener.start()
@@ -63,7 +63,8 @@ class BridgeTest(unittest.TestCase):
                 self.assertEqual(after["joints"], [0.1]*12)
                 rows = [[0.1]*12, [0.2]*12, [0.3]*12]
                 end = robot.submit(after["frame"], rows)
-                self.assertEqual(end, {"done": True, "reason": "success", "targets_issued": 3})
+                self.assertEqual(end, {"done": True, "reason": "success", "targets_issued": 3,
+                                       "episode": 0, "episodes_left": 0})
                 with self.assertRaisesRegex(RuntimeError, "expired"):
                     robot.submit(obs["frame"], rows)
                 worker.join(4)
@@ -79,12 +80,12 @@ class BridgeTest(unittest.TestCase):
                 worker.join(4)
 
     def test_timeout_and_budget(self):
-        episode = Episode("shirt", "top_long", 7, 1, io.StringIO(), timeout=0.01)
+        episode = Session("shirt", "top_long", 7, 1, io.StringIO(), timeout=0.01)
         episode.handle("/next_task", {})
         self.assertEqual(episode.handle("/infer", observation()), {"stop": True})
         self.assertEqual(episode.handle("/actor/observe", {})["reason"], "actor_timeout")
 
-        episode = Episode("shirt", "top_long", 7, 1, io.StringIO(), timeout=2)
+        episode = Session("shirt", "top_long", 7, 1, io.StringIO(), timeout=2)
         episode.handle("/next_task", {})
         worker = Thread(target=episode.handle, args=("/infer", observation()))
         worker.start()
@@ -95,3 +96,68 @@ class BridgeTest(unittest.TestCase):
         worker.join(3)
         episode.handle("/next_task", {})
         self.assertEqual(episode.handle("/actor/observe", {})["reason"], "budget")
+
+    def simulated(self, session, episodes_seen, readings=None):
+        """Play the simulator's side: ask for tasks and actions until told to shut down."""
+        while not session.handle("/next_task", {}).get("shutdown"):
+            session.handle("/reset", {"garment_info": {"object_initial_pose": [1, 2]}})
+            steps = 0
+            while True:
+                sensors = observation()
+                if readings and steps in readings:
+                    sensors["observation.state"] = readings[steps]
+                if session.handle("/infer", sensors).get("stop"):
+                    break
+                steps += 1
+            episodes_seen.append(steps)
+
+    def test_reset_starts_another_episode(self):
+        trace = io.StringIO()
+        session = Session("shirt", "top_long", 7, 5, trace, timeout=3, episodes=2)
+        lengths = []
+        worker = Thread(target=self.simulated, args=(session, lengths))
+        worker.start()
+        first = session.handle("/actor/observe", {})
+        self.assertEqual((first["episode"], first["episodes_left"]), (0, 1))
+        session.handle("/actor/submit", {"frame": first["frame"], "targets": [[0]*12]*2})
+        self.assertEqual(session.handle("/actor/observe", {})["step"], 2)
+        second = session.handle("/actor/reset", {})
+        self.assertEqual((second["episode"], second["step"], second["remaining"]), (1, 0, 5))
+        with self.assertRaisesRegex(ValueError, "no episodes left"):
+            session.handle("/actor/reset", {})
+        session.handle("/actor/submit", {"frame": second["frame"], "targets": [[0]*12]*5})
+        end = session.handle("/actor/observe", {})
+        self.assertEqual((end["reason"], end["episodes_left"]), ("budget", 0))
+        worker.join(4)
+        self.assertEqual(lengths, [2, 5])
+        events = [json.loads(line) for line in trace.getvalue().splitlines()]
+        self.assertEqual([(e["episode"], e["reason"]) for e in events if e["event"] == "episode_end"],
+                         [(0, "reset"), (1, "budget")])
+        self.assertEqual([e["episode"] for e in events if e["event"] == "reset"], [0, 1])
+
+    def test_budget_end_waits_for_the_actor_between_episodes(self):
+        session = Session("shirt", "top_long", 7, 1, io.StringIO(), timeout=3, episodes=2)
+        lengths = []
+        worker = Thread(target=self.simulated, args=(session, lengths))
+        worker.start()
+        first = session.handle("/actor/observe", {})
+        session.handle("/actor/submit", {"frame": first["frame"], "targets": [[0]*12]})
+        between = session.handle("/actor/observe", {})
+        self.assertEqual((between["reason"], between["episodes_left"]), ("budget", 1))
+        self.assertEqual(session.handle("/actor/reset", {})["episode"], 1)
+        with session.changed:
+            session.finish("test_over")
+        worker.join(4)
+        self.assertFalse(worker.is_alive())
+
+    def test_diverged_physics_ends_the_episode_mid_chunk(self):
+        session = Session("shirt", "top_long", 7, 9, io.StringIO(), timeout=3)
+        lengths = []
+        worker = Thread(target=self.simulated, args=(session, lengths, {2: [0.0]*11 + [3e7]}))
+        worker.start()
+        first = session.handle("/actor/observe", {})
+        session.handle("/actor/submit", {"frame": first["frame"], "targets": [[0]*12]*6})
+        end = session.handle("/actor/observe", {})
+        self.assertEqual((end["reason"], end["targets_issued"]), ("simulator_unstable", 2))
+        worker.join(4)
+        self.assertEqual(lengths, [2])

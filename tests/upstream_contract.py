@@ -11,7 +11,7 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from laundry_robot import Robot
-from laundry_robot.bridge import Episode, server_for
+from laundry_robot.bridge import Session, server_for
 
 
 def main(root):
@@ -21,7 +21,7 @@ def main(root):
     package.__path__ = [str(Path(root) / "scripts/eval_policy")]
     sys.modules[package.__name__] = package
     remote = importlib.import_module("contract_policies.remote_policy").RemotePolicy
-    ep = Episode("Top_Long_Seen_0", "top_long", 0, 1, io.StringIO(), timeout=5)
+    ep = Session("Top_Long_Seen_0", "top_long", 0, 1, io.StringIO(), timeout=5)
     with server_for(ep, 0) as server:
         listener = Thread(target=server.serve_forever)
         listener.start()
