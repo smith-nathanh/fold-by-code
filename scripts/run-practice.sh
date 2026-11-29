@@ -19,7 +19,13 @@ if ! command -v bwrap >/dev/null; then
   sudo apt-get update -qq
   sudo apt-get install -y bubblewrap
 fi
-bash scripts/prepare-actor.sh "$actor_dir/workspace"
+# submit-practice.py --prior-work stages an earlier session's work/ folder here.
+if [[ -d prior-work ]]; then
+  bash scripts/prepare-actor.sh "$actor_dir/workspace" prior-work
+  (cd prior-work && find . -type f | sort | xargs sha256sum) > "$out/prior-work.sha256"
+else
+  bash scripts/prepare-actor.sh "$actor_dir/workspace"
+fi
 cp scripts/practice-agent.py "$actor_dir/workspace/run_trial.py"
 # Install the harness from a local source archive of the user's checked commit.
 tar -xf rho-source.tar -C "$actor_dir"
@@ -35,7 +41,7 @@ for rule in "-d 169.254.169.254 -j REJECT" "-o lo -p tcp ! --dport 8765 -j REJEC
   sudo iptables -C OUTPUT -m owner --uid-owner laundryactor $rule 2>/dev/null ||
     sudo iptables -I OUTPUT -m owner --uid-owner laundryactor $rule
 done
-uv run --locked python -m laundry_robot.bridge --garment Top_Long_Seen_0 --seed 0 --budget 1500 --episodes 4 --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
+uv run --locked python -m laundry_robot.bridge --garment Top_Long_Seen_0 --seed 0 --budget 1500 --episodes 4 --frames "$out/frames" --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
 bridge=$!
 sim=""
 cleanup() {

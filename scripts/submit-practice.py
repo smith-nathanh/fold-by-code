@@ -1,6 +1,8 @@
 """Submit one gated lift + practice job using SkyPilot, then fetch its results."""
 from datetime import datetime, timezone
 from pathlib import Path
+import argparse
+import shutil
 import subprocess
 import tarfile
 import tempfile
@@ -16,6 +18,12 @@ def archive(repo, dest, args):
 
 
 def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--prior-work", type=Path,
+                        help="an earlier session's work/ folder to start the actor with")
+    args = parser.parse_args()
+    if args.prior_work and not args.prior_work.is_dir():
+        parser.error(f"{args.prior_work} is not a folder")
     repo = Path(__file__).resolve().parents[1]
     rho = Path.home() / "proj/rho-agent"
     key = dotenv_values(rho / ".env", interpolate=False)["OPENAI_API_KEY"]
@@ -31,6 +39,8 @@ def main():
         archive(rho, stage / "rho-source.tar", [
             "--prefix=rho-src/", "d8c4176f39844b637f874bee3952f61825bb5c36",
             "rho_agent", "pyproject.toml", "README.md", "LICENSE"])
+        if args.prior_work:
+            shutil.copytree(args.prior_work, stage / "prior-work")
         task = sky.Task.from_yaml(str(repo / "sky/lehome-practice.yaml"))
         task.workdir = str(stage)
         task.update_secrets({"RHO_AGENT_API_KEY": key})

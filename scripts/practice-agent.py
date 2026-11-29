@@ -85,9 +85,11 @@ async def main():
     (workspace / "session.json").write_text(json.dumps(dict(
         deadline_unix=time.time() + MAX_WALL_MINUTES * 60, max_model_calls=MAX_TURNS,
         max_cost_usd=MAX_COST_USD)))
+    carried = ("work/ holds what an earlier practice session on this same garment and start "
+               "saved for you; read it before you act. " if any((workspace / "work").iterdir()) else "")
     result = await session.run(
         "Read TASK.md and fold the garment. This is a practice session with several "
-        "episodes from the same start; r.spec() says how many. "
+        "episodes from the same start; r.spec() says how many. " + carried +
         f"You have at most {MAX_WALL_MINUTES} minutes, {MAX_TURNS} model calls and "
         f"${MAX_COST_USD} of model spend. The session stops without warning at whichever "
         "comes first, so save anything worth keeping to work/ as you go.",

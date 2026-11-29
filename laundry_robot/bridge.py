@@ -11,6 +11,8 @@ from threading import Condition
 from time import monotonic
 from uuid import uuid4
 
+from .png import write_png
+
 # Longest run of targets one submission may carry. At about 0.35 s of wall time
 # per simulated step this stays well inside the actor's shell and HTTP timeouts.
 MAX_CHUNK = 300
@@ -23,11 +25,14 @@ MAX_JOINT_READING = 4.0
 class Session:
     """One garment and seed, attempted over one or more episodes from the same start."""
 
-    def __init__(self, garment, kind, seed, budget, log, timeout=500, episodes=1):
+    def __init__(self, garment, kind, seed, budget, log, timeout=500, episodes=1,
+                 frames=None, frame_every=5):
         self.task = dict(garment_name=garment, garment_type=kind, seed=seed,
                          ep_idx=0, stop_on_success=True)
         self.budget = budget
         self.episodes = episodes
+        self.frames = frames  # folder for the overhead view of every few steps, or None
+        self.frame_every = frame_every
         self.log = log
         self.timeout = timeout
         self.changed = Condition()
@@ -164,6 +169,15 @@ class Session:
                 self.record(event="observer_error", error=self.observer_error)
             if self.episode_ended:
                 return {"stop": True}
+            if self.frames and self.steps % self.frame_every == 0:
+                # For watching the run afterwards. The actor never sees these.
+                folder = self.frames / f"episode-{self.episode}"
+                folder.mkdir(parents=True, exist_ok=True)
+                try:
+                    write_png(data["observation.images.top_rgb"], folder / f"{self.steps:05d}.png", 1)
+                except (KeyError, ValueError, TypeError, OSError) as error:
+                    self.record(event="frame_error", error=repr(error))
+                    self.frames = None
             joints = data["observation.state"]
             if not all(math.isfinite(x) and abs(x) <= MAX_JOINT_READING for x in joints):
                 # The physics diverged. Stop now; the rest of the chunk would be
@@ -240,6 +254,8 @@ def main():
                         help="episodes the actor may run from the same start")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--log", type=Path, required=True)
+    parser.add_argument("--frames", type=Path, help="save the overhead view here every few steps")
+    parser.add_argument("--frame-every", type=int, default=5)
     args = parser.parse_args()
     if args.budget <= 0 or args.episodes <= 0:
         parser.error("--budget and --episodes must be positive")
@@ -247,7 +263,8 @@ def main():
     os.umask(0o077)
     with args.log.open("x") as log:
         session = Session(args.garment, args.kind, args.seed, args.budget, log,
-                          episodes=args.episodes)
+                          episodes=args.episodes, frames=args.frames,
+                          frame_every=args.frame_every)
         with server_for(session, args.port) as server:
             url_file = args.log.with_suffix(args.log.suffix + ".sim-url")
             with url_file.open("x") as output:

@@ -161,3 +161,18 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual((end["reason"], end["targets_issued"]), ("simulator_unstable", 2))
         worker.join(4)
         self.assertEqual(lengths, [2])
+
+    def test_overhead_frames_are_saved_for_replay(self):
+        with TemporaryDirectory() as tmp:
+            session = Session("shirt", "top_long", 7, 7, io.StringIO(), timeout=3,
+                              frames=Path(tmp), frame_every=3)
+            lengths = []
+            worker = Thread(target=self.simulated, args=(session, lengths))
+            worker.start()
+            first = session.handle("/actor/observe", {})
+            session.handle("/actor/submit", {"frame": first["frame"], "targets": [[0]*12]*7})
+            session.handle("/actor/observe", {})
+            worker.join(4)
+            saved = sorted(p.name for p in Path(tmp, "episode-0").iterdir())
+            self.assertEqual(saved, ["00000.png", "00003.png", "00006.png"])
+            self.assertTrue(Path(tmp, "episode-0", saved[0]).read_bytes().startswith(b"\x89PNG"))

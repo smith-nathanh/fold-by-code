@@ -1,12 +1,9 @@
-import base64
 import json
 import os
 from pathlib import Path
-import struct
 import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
-import zlib
 
 
 class Robot:
@@ -193,18 +190,5 @@ class Robot:
     @staticmethod
     def photo(obs, camera, path):
         """Write a PNG from this exact observation without advancing physics."""
-        image = obs["images"][camera]
-        h, w, channels = image["shape"]
-        raw = base64.b64decode(image["base64"], validate=True)
-        if image["dtype"] != "uint8" or channels not in (3, 4) or len(raw) != h*w*channels:
-            raise ValueError("expected a packed uint8 RGB or RGBA image")
-        stride = w * channels
-        rows = b"".join(b"\0" + raw[i:i+stride] for i in range(0, len(raw), stride))
-
-        def chunk(kind, data):
-            return (struct.pack(">I", len(data)) + kind + data
-                    + struct.pack(">I", zlib.crc32(kind + data)))
-
-        header = struct.pack(">IIBBBBB", w, h, 8, {3: 2, 4: 6}[channels], 0, 0, 0)
-        Path(path).write_bytes(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header)
-                               + chunk(b"IDAT", zlib.compress(rows)) + chunk(b"IEND", b""))
+        from .png import write_png
+        write_png(obs["images"][camera], path)
