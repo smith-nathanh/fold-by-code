@@ -54,7 +54,7 @@ You can write, run and revise your own code throughout the episode. Building you
 
 ## Success and limits
 
-The fold is judged automatically from six marked points on the garment. Three pairs of points must end close together while two other pairs stay well apart. A compact, flat fold meets this: sleeves folded in, then the body folded in half lengthwise, without bunching the left and right sides together. The judge looks only about once every 50 steps, so hold a finished fold still until the episode ends. A done response with reason `success` means it passed.
+The fold is judged automatically from six marked points on the garment. Three pairs of points must end close together while two other pairs stay well apart. A compact, flat fold meets this: sleeves folded in, then the body folded in half lengthwise, without bunching the left and right sides together. The judge looks about once every 30 steps, so hold a finished fold still until the episode ends. A done response with reason `success` means it passed.
 
 The episode ends when `remaining` reaches zero. It also ends if no targets arrive before `stall_seconds_left` runs out, so submit at least every 6 minutes; a one-step hold is enough.
 

@@ -15,8 +15,8 @@ import subprocess
 # scripts/run-practice.sh and sky/lehome-practice.yaml allow for MAX_WALL_MINUTES
 # plus simulator start-up; raise their timeouts together with this one.
 MAX_COST_USD = 10
-MAX_WALL_MINUTES = 40
-MAX_TURNS = 150
+MAX_WALL_MINUTES = 60
+MAX_TURNS = 200
 
 
 async def main():

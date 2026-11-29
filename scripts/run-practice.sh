@@ -26,7 +26,7 @@ uv python install 3.11
 uv venv --python "$(uv python find --managed-python 3.11)" "$actor_dir/venv"
 uv pip install --python "$actor_dir/venv/bin/python" "$actor_dir/rho-src" numpy pillow
 sudo chown -R laundryactor:laundryactor "$actor_dir"
-uv run --locked python -m laundry_robot.bridge --garment Top_Long_Seen_0 --seed 0 --budget 600 --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
+uv run --locked python -m laundry_robot.bridge --garment Top_Long_Seen_0 --seed 0 --budget 3000 --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
 bridge=$!
 sim=""
 cleanup() {
@@ -47,4 +47,4 @@ bash scripts/run-agent-sim.sh "$out/episode.jsonl.sim-url" > "$out/sim.log" 2>&1
 sim=$!
 cd "$actor_dir/workspace"
 # Use the actor's own uid; no cloud keys or evaluator paths in its environment.
-printf '%s\n' "$key" | timeout 52m sudo -u laundryactor -H env -i HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/bin:/bin" "$actor_dir/venv/bin/python" run_trial.py
+printf '%s\n' "$key" | timeout 72m sudo -u laundryactor -H env -i HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/bin:/bin" "$actor_dir/venv/bin/python" run_trial.py

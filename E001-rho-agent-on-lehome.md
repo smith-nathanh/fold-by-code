@@ -57,12 +57,14 @@ One queued job, submitted with `uv run python scripts/submit-practice.py` from t
 | Limit | Value |
 |---|---|
 | Model spend | $10 |
-| Session time | 40 minutes |
-| Model calls | 150 |
-| Robot actions | 600, the released evaluation script's cap |
+| Session time | 60 minutes |
+| Model calls | 200 |
+| Robot actions | 3,000 |
 | Stall | Episode ends after 500 s without a submission |
 
 The agent is told all of these and can read the time left from each observation.
+
+The action budget is five times the 600-step cap of the released evaluation script, because an agent spends steps probing and checking that a trained policy does not. LeHome's environment resets itself after 5,400 steps (`episode_length_s = 60` at 1/90 s per step), so the budget must stay below that. At up to 0.35 s of wall time per step, 3,000 steps can take 17 minutes of the session. Record the step of first success so the result can still be read against the 600-step cap.
 
 ## What this run can show
 
@@ -70,10 +72,10 @@ It is a shakedown. One trial cannot estimate a success rate. It shows whether th
 
 ## Open decisions
 
-- **Action budget.** 600 matches the trained policy's cap and should hold for the head-to-head. E011's success used about 8,000 control steps, so 600 may be too few for a practice session in which the agent is still exploring.
-- **Fold description.** LeHome's checker confirms the structure: six points, three pairs close, two pairs apart, checked every 50 steps. Which points are cuffs, shoulders or hem is undocumented. "Sleeves in, then fold in half lengthwise" in `TASK.md` is an inference from the starting distances.
+- **Head-to-head budget.** Practice uses 3,000 actions. The budget for held-out comparison against the policy is still to be chosen and frozen.
+- **Fold description.** LeHome's checker confirms the structure: six points, three pairs close, two pairs apart. This fork re-checks every 30 steps (`LEHOME_CHECK_INTERVAL`). Which points are cuffs, shoulders or hem is undocumented. "Sleeves in, then fold in half lengthwise" in `TASK.md` is an inference from the starting distances.
 - **Depth.** The competition supplied overhead depth and Ilia's policy did not use it. It is switched off here.
-- **Prices.** `gpt-6.2-sol` is priced from LiteLLM's list at $2 input, $0.10 cached and $10 output per million tokens. Confirm against OpenAI's pricing page.
+- **Scene layout.** LeHome's config gives the arm mounting positions, the top camera's pose and lens, and 640x480 images. Putting these in `spec()` would give the agent one shared frame for both arms and a calibrated overhead view. It needs a check in Isaac first.
 
 ## Comparing against the reference
 
