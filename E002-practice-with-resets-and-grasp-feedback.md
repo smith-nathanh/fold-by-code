@@ -60,7 +60,7 @@ Closest each scored distance came to zero, in the scorer's units. Sleeve ends st
 
 | Episode | Sleeve ends | Hem corner, one side | Hem corner, other side |
 |---|---|---|---|
-| E001 | about 3.8 | 3.47 | 3.80 |
+| E001 | 3.35 | 3.47 | 3.30 |
 | 0 | 4.92 | 3.47 | 3.64 |
 | 1 | 2.99 | 3.44 | 3.57 |
 | 2 | 4.98 | 2.64 | 0.54 |
