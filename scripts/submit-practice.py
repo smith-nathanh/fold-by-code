@@ -1,4 +1,5 @@
 """Submit one gated lift + practice job using SkyPilot, then fetch its results."""
+from datetime import datetime, timezone
 from pathlib import Path
 import subprocess
 import tarfile
@@ -39,7 +40,9 @@ def main():
         print("SkyPilot launch request:", request, flush=True)
         job, _ = sky.stream_and_get(request)
     print("Practice job:", job, flush=True)
-    dest = repo / "results" / f"{CLUSTER}-job-{job}"
+    # Job numbers restart with each new cluster, so the date keeps runs apart.
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%MZ")
+    dest = repo / "results" / f"{CLUSTER}-{stamp}-job-{job}"
     try:
         code = sky.tail_logs(CLUSTER, job, follow=True)
         print("Job exit code:", code, flush=True)
