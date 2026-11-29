@@ -13,7 +13,7 @@ if [[ $# -eq 2 && ! -d $2 ]]; then
 fi
 mkdir "$dest"
 mkdir "$dest/laundry_robot" "$dest/work"
-cp "$root"/{ACTOR.md,pyproject.toml,uv.lock,.python-version} "$dest/"
+cp "$root"/{TASK.md,pyproject.toml,uv.lock,.python-version} "$dest/"
 cp "$root"/laundry_robot/{__init__.py,client.py,kinematics.py,so101_chain.json} "$dest/laundry_robot/"
 if [[ $# -eq 2 ]]; then
   cp -R "$2/." "$dest/work/"

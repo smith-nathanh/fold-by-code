@@ -33,7 +33,7 @@ mkdir -p results
 bash scripts/prepare-actor.sh results/practice-001
 cd results/practice-001
 uv sync --locked
-rho-agent main "Read ACTOR.md and fold the garment. This is a practice trial."
+rho-agent main "Read TASK.md and fold the garment. This is a practice trial."
 ```
 
 For later trials, pass a previous trial’s `work/` directory as the second argument to `prepare-actor.sh`. Omit it for a fresh start. For held-out evaluation, use a fresh rho-agent session and a copy of the same frozen practice files for each garment. The workspace must be able to reach the simulator bridge on localhost. Only the simulator receives a private per-run URL. For a reported trial, run the actor in a separate user or container with access only to its workspace and the actor endpoint. Keep the evaluator logs, private URL file and simulator process inaccessible to the actor.

@@ -55,7 +55,7 @@ async def main():
         deadline_unix=time.time() + MAX_WALL_MINUTES * 60, max_model_calls=MAX_TURNS,
         max_cost_usd=MAX_COST_USD)))
     result = await session.run(
-        "Read ACTOR.md and fold the garment. This is your first practice trial. "
+        "Read TASK.md and fold the garment. This is your first practice trial. "
         f"You have at most {MAX_WALL_MINUTES} minutes, {MAX_TURNS} model calls and "
         f"${MAX_COST_USD} of model spend. The session stops without warning at whichever "
         "comes first, so save anything worth keeping to work/ as you go.",

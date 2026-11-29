@@ -2,7 +2,7 @@
 
 Can rho-agent, working as a coding agent in a terminal, fold a garment in the LeHome simulator? A second question follows: do files the agent saves during practice help a fresh session fold an unfamiliar garment?
 
-This replaces the earlier `HANDOFF.md`. Commands and implementation details are in the [README](README.md). The agent's own instructions are in [ACTOR.md](ACTOR.md). Wait for Nathan's go-ahead before launching cloud jobs.
+This replaces the earlier `HANDOFF.md`. Commands and implementation details are in the [README](README.md). The agent's own instructions are in [TASK.md](TASK.md). Wait for Nathan's go-ahead before launching cloud jobs.
 
 | | |
 |---|---|
@@ -52,7 +52,7 @@ The missing items need changes inside the simulator process and a GPU machine to
 One queued job, submitted with `uv run python scripts/submit-practice.py` from this directory. It reads the OpenAI key from `~/proj/rho-agent/.env`, ships committed code only, tries five US regions for an L4, waits for the job and copies results into `results/`.
 
 1. **Planner check, no model spend.** Both arms make planned 1 cm moves up, in x and in y. The job stops if Isaac's measured gripper motion disagrees by more than 3 mm, is not level, or the two level moves are not at right angles.
-2. **Practice trial.** A fresh, sandboxed rho-agent session reads `ACTOR.md` and attempts the fold.
+2. **Practice trial.** A fresh, sandboxed rho-agent session reads `TASK.md` and attempts the fold.
 
 | Limit | Value |
 |---|---|
@@ -71,7 +71,7 @@ It is a shakedown. One trial cannot estimate a success rate. It shows whether th
 ## Open decisions
 
 - **Action budget.** 600 matches the trained policy's cap and should hold for the head-to-head. E011's success used about 8,000 control steps, so 600 may be too few for a practice session in which the agent is still exploring.
-- **Fold description.** LeHome's checker confirms the structure: six points, three pairs close, two pairs apart, checked every 50 steps. Which points are cuffs, shoulders or hem is undocumented. "Sleeves in, then fold in half lengthwise" in `ACTOR.md` is an inference from the starting distances.
+- **Fold description.** LeHome's checker confirms the structure: six points, three pairs close, two pairs apart, checked every 50 steps. Which points are cuffs, shoulders or hem is undocumented. "Sleeves in, then fold in half lengthwise" in `TASK.md` is an inference from the starting distances.
 - **Depth.** The competition supplied overhead depth and Ilia's policy did not use it. It is switched off here.
 - **Prices.** `gpt-6.2-sol` is priced from LiteLLM's list at $2 input, $0.10 cached and $10 output per million tokens. Confirm against OpenAI's pricing page.
 
