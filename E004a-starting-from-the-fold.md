@@ -8,7 +8,7 @@ Everything else is as in E004: the same garment, seed and start, the same brief 
 
 | | |
 |---|---|
-| Status | Launched on 2026-11-30. No result yet |
+| Status | Ran on 2026-11-30. Folded in the first episode by replaying the saved commands. See [Result](#result) |
 | Controller | rho-agent (pinned `d8c4176`) with `gpt-6.2-sol`, medium reasoning |
 | Run | One practice session on `Pant_Short_Seen_0`, seed 0, four episodes of 1,500 actions |
 | Starts with | `results/laundry-practice-20261130T2152Z-job-4/practice-20261130T215346Z/work/`, 180 files |
@@ -36,6 +36,23 @@ The agent is told in its first message that `work/` holds an earlier session's f
 | Folds in the first episode | The saved files carry the fold over on an identical start |
 | Folds later, or only after changes | The recording alone is not repeatable; the notes and tooling did the work |
 | No fold | The E004 fold was fragile. Repeat E004 before building on it |
+
+## Result
+
+2026-11-30, code at `67669c9`. Results are in `results/laundry-practice-20261130T2225Z-job-5/practice-20261130T222717Z/`.
+
+| | E004 | E004a |
+|---|---|---|
+| Fold | In episode 2 | In episode 0 |
+| Actions to the fold | 3,846 over three episodes | 869 |
+| Agent | About 23 minutes, $1.59 | About 3 minutes, $0.07 |
+| Episodes used | 3 of 4 | 1 of 4 |
+
+The agent read the notes, ran the saved replay script, and the scorer ended the episode with `success` at step 869, the same step as in E004. It then stopped, leaving three episodes unused. The closest distances were 0.90 for the waistband corners and 0.19 for the leg hems.
+
+- **The saved files carried the fold over** on an identical start, at about a twentieth of the cost.
+- **The recording repeated exactly this once.** Unlike the E003 sequence that missed after a reset, this one landed at the same step. One replay does not say how often it would.
+- **Nothing here tests a different start.** The agent replayed joint commands, so its notes and tooling were not exercised. As in E004, the scorer accepted the fold while the grippers still held the cloth.
 
 ## Running it
 
