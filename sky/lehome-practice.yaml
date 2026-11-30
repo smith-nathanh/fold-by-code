@@ -18,6 +18,13 @@ resources:
     - region: europe-west1
     - region: europe-west2
     - region: europe-west3
+    # Added on 2026-11-30 after five sweeps of the regions above found no L4.
+    - region: europe-west6
+    - region: asia-east1
+    - region: asia-northeast1
+    - region: asia-northeast3
+    - region: asia-southeast1
+    - region: asia-south1
 # The garment under test. submit-practice.py --garment and --kind override these.
 envs:
   LAUNDRY_GARMENT: Top_Long_Seen_0
