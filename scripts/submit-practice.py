@@ -46,12 +46,18 @@ def main():
         archive(rho, stage / "rho-source.tar", [
             "--prefix=rho-src/", "d8c4176f39844b637f874bee3952f61825bb5c36",
             "rho_agent", "pyproject.toml", "README.md", "LICENSE"])
+        # The VM keeps files from earlier jobs, so every job states its mode here
+        # and the job script ignores staged files the mode does not name.
+        mode = "practice"
         if args.prior_work:
             shutil.copytree(args.prior_work, stage / "prior-work")
+            mode = "practice-prior-work"
         if args.debug_session:
-            (stage / "debug-session").write_text("")
+            mode = "debug"
         if args.replay_demos:
             shutil.copy(args.replay_demos, stage / "demo-replay.json")
+            mode = "replay"
+        (stage / "job-mode").write_text(mode + "\n")
         task = sky.Task.from_yaml(str(repo / "sky/lehome-practice.yaml"))
         task.workdir = str(stage)
         task.update_envs({"LAUNDRY_GARMENT": args.garment, "LAUNDRY_KIND": args.kind})

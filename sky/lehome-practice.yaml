@@ -39,14 +39,17 @@ run: |
   command -v bwrap >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y bubblewrap; }
   bwrap --ro-bind / / --unshare-pid --proc /proc --dev /dev true
   sudo iptables -L OUTPUT -n >/dev/null
-  # submit-practice.py --debug-session stages this marker: no agent, an operator drives.
-  if [ -f debug-session ]; then
+  # submit-practice.py writes the mode. Files left by earlier jobs on this VM
+  # (a marker, a replay file, prior work) must not choose it.
+  mode=$(cat job-mode)
+  # Debug: no agent, an operator drives.
+  if [ "$mode" = debug ]; then
     env -u RHO_AGENT_API_KEY timeout 6h bash scripts/run-debug.sh
     exit 0
   fi
   # submit-practice.py --replay-demos stages this file. The replay needs no model,
   # so it runs alone, without the planner check or the practice session.
-  if [ -f demo-replay.json ]; then
+  if [ "$mode" = replay ]; then
     out="$HOME/laundry-work/results/replay-$(date -u +%Y%m%dT%H%M%SZ)"
     if ! env -u RHO_AGENT_API_KEY timeout 60m uv run --locked python -m laundry_robot.demo_replay demo-replay.json "$out"; then
       tail -45 "$out/sim.log" | sed -E 's@/sim/[A-Za-z0-9_-]+@/sim/REDACTED@g'
@@ -59,4 +62,5 @@ run: |
     tail -45 "$out/sim.log" | sed -E 's@/sim/[A-Za-z0-9_-]+@/sim/REDACTED@g'
     exit 1
   fi
+  [ "$mode" = practice ] || [ "$mode" = practice-prior-work ] || { echo "unknown job mode: $mode"; exit 1; }
   timeout 115m bash scripts/run-practice.sh

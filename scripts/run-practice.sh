@@ -20,7 +20,7 @@ if ! command -v bwrap >/dev/null; then
   sudo apt-get install -y bubblewrap
 fi
 # submit-practice.py --prior-work stages an earlier session's work/ folder here.
-if [[ -d prior-work ]]; then
+if [[ $(cat job-mode) == practice-prior-work ]]; then
   bash scripts/prepare-actor.sh "$actor_dir/workspace" prior-work
   (cd prior-work && find . -type f | sort | xargs sha256sum) > "$out/prior-work.sha256"
 else
