@@ -61,7 +61,11 @@ The wrist cameras have no depth, and their image refreshes only every third step
 
 The joints follow a target with a lag of a few steps, so a row is a command, not a guarantee. Fast motion drags and flings cloth. One step is 1/90 s of simulated time and takes roughly a third of a second to run, so a 300-row chunk takes about two minutes. Keep single shell commands well under five minutes.
 
-The gripper is the sixth angle of each arm. Larger angles should open the jaw; confirm with a small test. There is no contact sensor. Two indirect signs of a grasp are `gripper_load`, the torque the gripper motor is applying, and the gap between the measured gripper angle and the one you commanded. Thin cloth may move either only slightly, so compare against a close on nothing, then lift a little and look. Build smooth motions from these planners, which compute rows without moving anything:
+The gripper is the sixth angle of each arm. Larger angles should open the jaw; confirm with a small test. There is no contact sensor. Two indirect signs of a grasp are `gripper_load`, the torque the gripper motor is applying, and the gap between the measured gripper angle and the one you commanded. Thin cloth may move either only slightly, so compare against a close on nothing, then lift a little and look.
+
+A gripper that closes straight down on cloth lying flat on the table holds nothing, because both fingers end up on top of it. To pick cloth up, bring the open gripper down onto the bare table just beside an edge of the cloth, then move it under that edge, low and leaning inward, so one finger is underneath before you close.
+
+Build smooth motions from these planners, which compute rows without moving anything:
 
 | Call | Result |
 |---|---|
