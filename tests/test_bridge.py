@@ -176,3 +176,56 @@ class BridgeTest(unittest.TestCase):
             saved = sorted(p.name for p in Path(tmp, "episode-0").iterdir())
             self.assertEqual(saved, ["00000.png", "00003.png", "00006.png"])
             self.assertTrue(Path(tmp, "episode-0", saved[0]).read_bytes().startswith(b"\x89PNG"))
+
+
+class DemoReplayTest(unittest.TestCase):
+    def test_each_demonstration_gets_its_pose_and_its_commands(self):
+        from laundry_robot.demo_replay import HOLD, replay
+
+        demos = [{"index": 3, "pose": [0.1, 0.2, 0.67, 1, 2, 90], "actions": [[0.1]*12, [0.2]*12]},
+                 {"index": 8, "pose": [-0.1, 0, 0.67, 3, 4, 90], "actions": [[0.3]*12]}]
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp, "episode.jsonl")
+            with path.open("x") as trace:
+                session = Session("shorts", "pant_short", 0, 2 + HOLD, trace, timeout=5,
+                                  episodes=2, poses=[demo["pose"] for demo in demos])
+                with server_for(session, 0) as server:
+                    listener = Thread(target=server.serve_forever)
+                    listener.start()
+                    simulator = Robot(server.simulator_url)
+                    received = []
+
+                    def simulate():
+                        while True:
+                            task = simulator._post("/next_task", {})
+                            if task.get("shutdown"):
+                                return
+                            received.append([])
+                            # The second garment "folds" as soon as the demonstration ends.
+                            folds_at = 1 if len(received) == 2 else None
+                            simulator._post("/reset", {"garment_info": {
+                                "object_initial_pose": {"Garment": task["initial_pose"]}}})
+                            while True:
+                                reply = simulator._post("/infer", observation())
+                                if reply.get("stop"):
+                                    break
+                                received[-1].append(reply["actions"][0])
+                                if len(received[-1]) == folds_at:
+                                    simulator._post("/update_check_status", {"check_status": [True]})
+                                    break
+
+                    worker = Thread(target=simulate)
+                    worker.start()
+                    try:
+                        results = replay(Robot(f"http://127.0.0.1:{server.server_port}"), demos, path)
+                        with session.changed:
+                            session.finish("replay_complete")
+                    finally:
+                        worker.join(5)
+                        server.shutdown()
+                        listener.join()
+        self.assertEqual(received[0][:2], [0.1, 0.2])
+        self.assertEqual(len(received[0]), 2 + HOLD)
+        self.assertEqual(received[1], [0.3])
+        self.assertEqual([r["ended"] for r in results], ["budget", "success"])
+        self.assertEqual([r["pose_error"] for r in results], [0, 0])

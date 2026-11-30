@@ -109,9 +109,28 @@ def launch_with_observer(args):
         if endpoint == "/next_task" and env is not None and not reply.get("shutdown"):
             if "rng" not in start_state:
                 start_state["rng"] = env.garment_rng.get_state()
+                place_garment_on_reset(env)
             else:
                 env.garment_rng.set_state(start_state["rng"])
+            start_state["pose"] = reply.get("initial_pose")
         return reply
+
+    def place_garment_on_reset(env):
+        """Put the garment where the bridge asks, as LeHome's own replay tool does.
+
+        That tool resets, sets the recorded pose, then lets the cloth settle. The
+        evaluation loop settles right after its reset, so setting the pose inside
+        the reset keeps the same order.
+        """
+        reset = env.reset
+
+        def reset_and_place(*args, **kwargs):
+            result = reset(*args, **kwargs)
+            if start_state.get("pose") is not None:
+                env.set_all_pose({"Garment": list(start_state["pose"])})
+            return result
+
+        env.reset = reset_and_place
 
     RemotePolicy.post = post_with_same_start
 

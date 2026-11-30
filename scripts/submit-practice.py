@@ -21,6 +21,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--prior-work", type=Path,
                         help="an earlier session's work/ folder to start the actor with")
+    parser.add_argument("--replay-demos", type=Path,
+                        help="replay this demonstrations file instead of running an agent")
     parser.add_argument("--garment", default="Top_Long_Seen_0", help="LeHome garment name")
     parser.add_argument("--kind", default="top_long",
                         choices=["top_long", "top_short", "pant_long", "pant_short"])
@@ -44,6 +46,8 @@ def main():
             "rho_agent", "pyproject.toml", "README.md", "LICENSE"])
         if args.prior_work:
             shutil.copytree(args.prior_work, stage / "prior-work")
+        if args.replay_demos:
+            shutil.copy(args.replay_demos, stage / "demo-replay.json")
         task = sky.Task.from_yaml(str(repo / "sky/lehome-practice.yaml"))
         task.workdir = str(stage)
         task.update_envs({"LAUNDRY_GARMENT": args.garment, "LAUNDRY_KIND": args.kind})

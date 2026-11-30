@@ -26,9 +26,16 @@ class Session:
     """One garment and seed, attempted over one or more episodes from the same start."""
 
     def __init__(self, garment, kind, seed, budget, log, timeout=500, episodes=1,
-                 frames=None, frame_every=5):
+                 frames=None, frame_every=5, poses=None):
         self.task = dict(garment_name=garment, garment_type=kind, seed=seed,
                          ep_idx=0, stop_on_success=True)
+        # One garment start pose per episode, [x, y, z, roll, pitch, yaw], or None to
+        # let the simulator draw the start from the seed.
+        if poses is not None and len(poses) != episodes:
+            raise ValueError("give one start pose for each episode")
+        self.poses = poses
+        if poses is not None:
+            self.task["initial_pose"] = poses[0]
         self.budget = budget
         self.episodes = episodes
         self.frames = frames  # folder for the overhead view of every few steps, or None
@@ -140,6 +147,8 @@ class Session:
                     self.episode_ended = None
                     self.next_wanted = False
                     self.task["ep_idx"] = self.episode
+                    if self.poses is not None:
+                        self.task["initial_pose"] = self.poses[self.episode]
                 self.session = session
                 self.started = True
                 self.record(event="start", episode=self.episode, task=self.task, budget=self.budget)

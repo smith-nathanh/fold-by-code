@@ -8,7 +8,7 @@ Everything else is as in E002: the same client, brief, model and limits, and no 
 
 | | |
 |---|---|
-| Status | Designed on 2026-11-29. Not yet run |
+| Status | Ran on 2026-11-29. No fold. No grasp held through a carry. See [Result](#result) |
 | Controller | rho-agent (pinned `d8c4176`) with `gpt-6.2-sol`, medium reasoning |
 | Run | One practice session on `Pant_Short_Seen_0`, seed 0, four episodes of 1,500 actions |
 | Starts with | An empty `work/` |
@@ -35,7 +35,38 @@ One session is one sample, and it cannot give a success rate.
 
 The garment and its type were fixed in the job. They are now options on the submit script, and the planner check before any model spend runs on the same garment, so a wrong garment name stops the job before the agent starts.
 
-Not yet verified: that `Pant_Short_Seen_0` exists in the downloaded assets. The name follows LeHome's documented pattern and its type folder `Pant_Short`; the garment files themselves are not in the public repository. The planner check will settle it.
+The name `Pant_Short_Seen_0` was a guess from LeHome's naming pattern, since the garment files are not in the public repository. The planner check confirmed it when the job ran.
+
+## Result
+
+2026-11-29, code at `34c0682`. Results and one replay video per episode are in `results/laundry-practice-20261129T2241Z-job-1/practice-20261129T225331Z/`.
+
+| | |
+|---|---|
+| Outcome | No fold in four episodes |
+| Best | One of the two "close together" conditions met, in episodes 1 and 2, never both at once |
+| Actions | 5,763 of 6,000, in 41 chunks |
+| Agent | About 32 minutes, $2.14 |
+| Garment name | `Pant_Short_Seen_0` exists; the planner check passed on it |
+
+Closest each "close together" distance came to zero. Waistband corners start 1.72 apart and leg hems 1.64:
+
+| Episode | Waistband corners | Leg hems | Condition met |
+|---|---|---|---|
+| 0 | 1.71 | 1.64 | Neither |
+| 1 | 0.46 | 1.50 | Waistband |
+| 2 | 1.27 | 0.75 | Leg hems |
+| 3 | 0.94 | 1.28 | Neither |
+
+What happened:
+
+- **Pinching from above never picked up the cloth.** Episode 0 went entirely on grasp attempts at the corners, and the scored distances barely moved.
+- **Two workarounds lifted cloth without a pinch.** A closed gripper hooked sideways into the waistband opening folded the waistband over in episode 1. A level scoop under a leg hem lifted it in episode 2, then slipped when carried.
+- **Neither held on both sides at once**, so only half the fold ever landed.
+- **The hook did not repeat after a reset.** Episode 3 replayed episode 1's commands and missed. The garment's start pose is identical in the log, so the pushes that came before the hook probably do not move cloth the same way twice.
+- **No instability.** The agent again reported that motor load reads near zero whether or not cloth is held.
+
+This is the outcome the design called "grasping is the problem on any garment". The agent cannot get a hold that survives a carry, on shorts as on the top. A stronger model is now the direct test, along with looking at how the reference policy's demonstrations grasp.
 
 ## Running it
 
