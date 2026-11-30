@@ -32,6 +32,11 @@ run: |
   command -v bwrap >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y bubblewrap; }
   bwrap --ro-bind / / --unshare-pid --proc /proc --dev /dev true
   sudo iptables -L OUTPUT -n >/dev/null
+  # submit-practice.py --debug-session stages this marker: no agent, an operator drives.
+  if [ -f debug-session ]; then
+    env -u RHO_AGENT_API_KEY timeout 6h bash scripts/run-debug.sh
+    exit 0
+  fi
   # submit-practice.py --replay-demos stages this file. The replay needs no model,
   # so it runs alone, without the planner check or the practice session.
   if [ -f demo-replay.json ]; then

@@ -229,3 +229,55 @@ class DemoReplayTest(unittest.TestCase):
         self.assertEqual(received[1], [0.3])
         self.assertEqual([r["ended"] for r in results], ["budget", "success"])
         self.assertEqual([r["pose_error"] for r in results], [0, 0])
+
+
+class ChoosePoseTest(unittest.TestCase):
+    def run_session(self, choose_pose):
+        session = Session("shorts", "pant_short", 0, 5, io.StringIO(), timeout=5, episodes=3,
+                          choose_pose=choose_pose)
+        with server_for(session, 0) as server:
+            listener = Thread(target=server.serve_forever)
+            listener.start()
+            simulator = Robot(server.simulator_url)
+            tasks = []
+
+            def simulate():
+                while True:
+                    task = simulator._post("/next_task", {})
+                    if task.get("shutdown"):
+                        return
+                    tasks.append(task.get("initial_pose"))
+                    simulator._post("/reset", {})
+                    while not simulator._post("/infer", observation()).get("stop"):
+                        pass
+
+            worker = Thread(target=simulate)
+            worker.start()
+            robot = Robot(f"http://127.0.0.1:{server.server_port}")
+            try:
+                robot.observe()
+                pose = [0.1, 0.2, 0.67, 1, 2, 90]
+                try:
+                    robot._post("/actor/reset", {"pose": pose})
+                    refused = None
+                except RuntimeError as error:
+                    refused = str(error)
+                    robot.reset()
+                robot.reset()
+                with session.changed:
+                    session.finish("done")
+            finally:
+                worker.join(5)
+                server.shutdown()
+                listener.join()
+        return tasks, refused
+
+    def test_a_diagnosis_session_places_the_garment_for_one_episode(self):
+        tasks, refused = self.run_session(True)
+        self.assertIsNone(refused)
+        self.assertEqual(tasks, [None, [0.1, 0.2, 0.67, 1, 2, 90], None])
+
+    def test_an_ordinary_session_refuses_a_pose(self):
+        tasks, refused = self.run_session(False)
+        self.assertIn("does not let the actor place the garment", refused)
+        self.assertEqual(tasks, [None, None, None])

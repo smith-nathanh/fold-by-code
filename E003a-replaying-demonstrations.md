@@ -8,7 +8,7 @@ Wait for Nathan's go-ahead before launching cloud jobs.
 
 | | |
 |---|---|
-| Status | Built on 2026-11-29. Not yet run |
+| Status | Ran on 2026-11-29. 24 of 25 demonstrations folded. Our setup grasps cloth. See [Result](#result) |
 | Controller | None. Recorded joint commands, sent through the bridge |
 | Run | The 25 demonstrations of `Pant_Short_Seen_0`, each from its recorded start |
 | Model spend | None |
@@ -47,7 +47,25 @@ A middling result would need the replay videos to interpret. Open-loop replay of
 - **The arms start in the same place.** Our simulator's starting joint angles match the demonstrations' first frame to 0.01 rad.
 - **The placement is recorded.** The job reports how far each garment's start pose was from the one requested.
 
-Not checked until it runs: that setting the pose inside the simulator's reset works in Isaac. A local test covers the bridge and the replay loop against a fake simulator.
+Setting the pose inside the simulator's reset could only be checked in Isaac, and the run confirmed it. A local test covers the bridge and the replay loop against a fake simulator.
+
+## Result
+
+2026-11-29, code at `156573d`. Results and one video per demonstration are in `results/laundry-practice-20261130T0233Z-job-1/replay-20261130T023927Z/`.
+
+| | |
+|---|---|
+| Folded | 24 of 25 |
+| When | 19 at the scorer's look at step 119, 5 at step 149 |
+| Garment placement | Exact for all 25: the logged start pose equals the recorded one |
+| The one failure | Demonstration 10. The leg hems met and the waistband corners stopped 1.13 apart |
+| Cost | No model spend. One VM for about 25 minutes |
+
+The simulator setup is sound. A top-down pinch a few centimetres in from the corners holds the cloth here, as it did when the demonstrations were recorded, and the fold is complete within about 120 steps.
+
+So the agent's failures in [E003](E003-shorts.md) come from how it grasps, and the comparison table above is the place to look: where on the cloth, how wide the jaw, and how quickly it closes and lifts. Which of those matters is still not known.
+
+Found on the way: L4 GPUs were out of stock in every zone of all eleven regions for about an hour before one came free.
 
 ## Running it
 

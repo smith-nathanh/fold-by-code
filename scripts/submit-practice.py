@@ -23,6 +23,8 @@ def main():
                         help="an earlier session's work/ folder to start the actor with")
     parser.add_argument("--replay-demos", type=Path,
                         help="replay this demonstrations file instead of running an agent")
+    parser.add_argument("--debug-session", action="store_true",
+                        help="run the simulator with no agent, for an operator to drive over SSH")
     parser.add_argument("--garment", default="Top_Long_Seen_0", help="LeHome garment name")
     parser.add_argument("--kind", default="top_long",
                         choices=["top_long", "top_short", "pant_long", "pant_short"])
@@ -46,6 +48,8 @@ def main():
             "rho_agent", "pyproject.toml", "README.md", "LICENSE"])
         if args.prior_work:
             shutil.copytree(args.prior_work, stage / "prior-work")
+        if args.debug_session:
+            (stage / "debug-session").write_text("")
         if args.replay_demos:
             shutil.copy(args.replay_demos, stage / "demo-replay.json")
         task = sky.Task.from_yaml(str(repo / "sky/lehome-practice.yaml"))
