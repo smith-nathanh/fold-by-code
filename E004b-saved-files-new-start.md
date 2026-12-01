@@ -76,6 +76,17 @@ The agent ran for about 20 minutes and spent $1.49. Results are in `results/laun
 - **It cannot say the files hurt or that this start is harder.** There is no run at this start without the files, and each cell above is one session.
 - **Two early endings cost half the episodes.** Why a low approach is unstable at this start and was not at the old one is not known.
 
+### Why the files did not carry over
+
+A look through the 36 scripts and the notes E004 saved, after the run:
+
+- **Everything is in table coordinates.** The scripts are thin wrappers with positions typed in. `shape_cuff.py` sweeps the right gripper from x=0.157 to 0.091 at y=0.150. The notes give the grasp as a table position, not as a distance from the hem.
+- **Nothing finds the garment.** Only `depthinfo.py` reads the camera, and it draws a height picture for the agent to look at. At the new start the agent re-found every point by eye.
+- **The fold is a recording.** The winning episode was 292 replayed rows, a sweep, a pinch and an arc, run without checks between stages.
+- **The fold had little margin.** In E004 the scorer accepted mid-arc with both grippers still holding. Here the hem slipped during the same kind of arc.
+
+Our setup allowed this. Every episode of every session started from one pose, the brief never said a later start could differ, and the session ended at the first success, so a recording was the cheapest thing that worked and was never tested again.
+
 The session left its own notes for this start in `work/CURRENT_START.md`, with a recorded prefix that reaches both corners lifted.
 
 ## Running it
