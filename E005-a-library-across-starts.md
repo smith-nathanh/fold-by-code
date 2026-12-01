@@ -10,7 +10,7 @@ Wait for Nathan's go-ahead before launching cloud jobs.
 
 | | |
 |---|---|
-| Status | Two launches on 2026-12-01 failed on the simulator before the agent could act. Nothing tested yet. See [First launch](#first-launch) |
+| Status | Two launches on 2026-12-01 failed on the simulator before the agent could act. A likely cause is fixed but not yet confirmed. Nothing tested yet. See [First launch](#first-launch) |
 | Controller | rho-agent (pinned `d8c4176`) with `gpt-6.2-sol`, medium reasoning, as in E004 |
 | Run | One practice session on `Pant_Short_Seen_0`, eight episodes of 1,500 actions, each from a different start |
 | Starts with | An empty `work/` |
@@ -86,7 +86,7 @@ Between stages, a short evaluation gives the library to a fresh agent for one ep
 
 The first launch tested nothing. The simulator process aborted as it ran the first of the agent's first 207 actions, about three minutes into the session. The agent got no more camera frames, could not start another episode, and stopped after ten minutes having spent $0.37. It saved a plan it could not check.
 
-- **Cause not found.** The simulator's log shows only its abort handler, with no error before it. Earlier agent sessions on this VM image did not do this.
+- **No error in the log.** The simulator's log shows only its abort handler, with nothing before it. Earlier agent sessions on this VM image did not do this.
 - **Not obviously the new options.** The start pose was placed and logged correctly, and that start folded when its demonstration was replayed in E003a. This does not rule them out.
 - **A second fault it exposed.** When the simulator dies, the bridge keeps telling the agent that episodes are left. It should end the session with a clear reason.
 
@@ -102,7 +102,11 @@ A second launch the same day aborted at the same point, so this is not a one-off
 | E005, first launch | 136 s | Aborted |
 | E005, second launch | 144 s | Aborted |
 
-With the longer brief the agent reads and plans for longer before it moves. Whether the wait is the cause is not established; it is the next thing to test, in a debug session with no model.
+With the longer brief the agent reads and plans for longer before it moves.
+
+The likely cause is Isaac Sim's hang detector. Its app configuration on the VM sets `hangDetector.enabled = true` and `hangDetector.timeout = 120`. The simulator's main loop is blocked while it waits for the agent's next action, and across every session that kept running, the longest such wait was 97 seconds. Both failures waited longer than 120.
+
+`scripts/run-agent-sim.sh` now starts the simulator with the hang detector off. This is not yet confirmed by a run. The lift check at the start of each job uses the same launch, so a rejected setting would show there before any model spend.
 
 ## What changed in the code
 

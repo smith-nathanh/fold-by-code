@@ -31,5 +31,8 @@ os.execv(sys.executable, [
     "--garment_name", cfg["garment_name"], "--seed", str(cfg["seed"]),
     "--same_seed", "--num_episodes", "1", "--max_steps", str(cfg["budget"] + 1),
     "--headless", "--enable_cameras", "--device", "cpu",
+    # Isaac's app aborts itself when its main loop stalls for 120 s. Ours stalls
+    # by design while the actor thinks, so the hang detector is turned off.
+    "--kit_args", "--/app/hangDetector/enabled=false",
 ])
 PYTHON
