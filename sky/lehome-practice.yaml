@@ -29,6 +29,8 @@ resources:
 envs:
   LAUNDRY_GARMENT: Top_Long_Seen_0
   LAUNDRY_KIND: top_long
+  # "seed" for the start the seed draws, or six numbers from --start-pose.
+  LAUNDRY_POSE: seed
 setup: |
   env -u RHO_AGENT_API_KEY LAUNDRY_SIM_ONLY=1 bash scripts/prepare-lehome.sh
 run: |

@@ -281,6 +281,9 @@ def main():
     parser.add_argument("--frame-every", type=int, default=5)
     parser.add_argument("--timeout", type=float, default=500,
                         help="seconds the simulator waits for the actor before the session ends")
+    parser.add_argument("--pose", type=float, nargs=6, metavar="N",
+                        help="start every episode with the garment at x y z roll pitch yaw, "
+                             "instead of the start the seed draws")
     parser.add_argument("--choose-pose", action="store_true",
                         help="diagnosis only: let the actor place the garment at each reset")
     args = parser.parse_args()
@@ -292,7 +295,8 @@ def main():
         session = Session(args.garment, args.kind, args.seed, args.budget, log,
                           episodes=args.episodes, frames=args.frames,
                           frame_every=args.frame_every, timeout=args.timeout,
-                          choose_pose=args.choose_pose)
+                          choose_pose=args.choose_pose,
+                          poses=[args.pose] * args.episodes if args.pose else None)
         with server_for(session, args.port) as server:
             url_file = args.log.with_suffix(args.log.suffix + ".sim-url")
             with url_file.open("x") as output:
