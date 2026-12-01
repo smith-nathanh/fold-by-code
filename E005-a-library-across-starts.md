@@ -10,7 +10,7 @@ Wait for Nathan's go-ahead before launching cloud jobs.
 
 | | |
 |---|---|
-| Status | Designed on 2026-12-01. Not yet run |
+| Status | First launch on 2026-12-01 failed on the simulator before the agent could act. Not yet rerun. See [First launch](#first-launch) |
 | Controller | rho-agent (pinned `d8c4176`) with `gpt-6.2-sol`, medium reasoning, as in E004 |
 | Run | One practice session on `Pant_Short_Seen_0`, eight episodes of 1,500 actions, each from a different start |
 | Starts with | An empty `work/` |
@@ -81,6 +81,16 @@ Each later stage is its own experiment, decided after the one before. Each start
 | 5 | Long-sleeved top | The garment E002 failed on |
 
 Between stages, a short evaluation gives the library to a fresh agent for one episode each on starts it has not practised, and counts folds.
+
+## First launch
+
+The first launch tested nothing. The simulator process aborted as it ran the first of the agent's first 207 actions, about three minutes into the session. The agent got no more camera frames, could not start another episode, and stopped after ten minutes having spent $0.37. It saved a plan it could not check.
+
+- **Cause not found.** The simulator's log shows only its abort handler, with no error before it. Seven earlier agent sessions on this VM image did not do this.
+- **Not obviously the new options.** The start pose was placed and logged correctly, and that start folded when its demonstration was replayed in E003a. This does not rule them out.
+- **A second fault it exposed.** When the simulator dies, the bridge keeps telling the agent that episodes are left. It should end the session with a clear reason.
+
+Results are in `results/laundry-practice-20261201T0315Z-job-7/practice-20261201T031737Z/`.
 
 ## What changed in the code
 
