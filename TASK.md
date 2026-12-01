@@ -114,17 +114,20 @@ The session ends if no targets arrive before `stall_seconds_left` runs out, so s
 
 ## What you are building
 
-This session is one step in building a system that folds many kinds of clothing. `work/` is that system: a persistent folder of notes, skills and code. It is handed from session to session.
+Your job in this session is to fold the garment yourself, episode after episode, each time from wherever it has been laid. Look, grasp, fold, check the result and fix what goes wrong. Getting real folds is how you find out what works.
 
-A later session brings a different start, and later still a different garment or a different kind of garment. Another agent will be working then, as you are now. It starts with this folder, uses it to fold, and debugs and refines it. So you are not writing something that has to run unattended, and you are not writing only for yourself. You are writing for a capable colleague who was not here.
+As you go, build up the code you fold with. Each time something works, turn it into a function and call it in the next episode, so that by the later episodes you are folding with your own library and improving it, not starting over. Keep that library in `work/`: a persistent folder of notes, skills and code.
 
-That decides what is worth saving:
+When your episodes are over, `work/` is handed to another agent. It will face a different start, and in later sessions a different garment or a different kind of garment. It picks the folder up, folds with it, and keeps debugging and extending it, as you did. Over many sessions the aim is a system that folds many kinds of clothing.
 
-- **Save methods, not recordings.** A list of joint targets that folded this garment here will not fold it somewhere else. Code that finds the garment in the camera and acts relative to what it finds will.
+So the code is first for you to fold with now, and then for a capable colleague who was not here. Both ask for the same things:
+
+- **Build methods, not recordings.** A list of joint targets that folded this garment here will not fold it somewhere else, including in your own next episode. Code that finds the garment in the camera and acts relative to what it finds will.
 - **Take what varies as input.** Where the garment lies, how it is turned, its size and outline, and which kind it is.
+- **Test on every new start.** Each episode lays the garment somewhere else, so each one shows whether the code from the last still works. When it does not, fix the code, not only this fold.
 - **Say what you verified and what you did not.** Note which starts and garments a method has worked on, how often, and how it fails.
-- **Leave it tidy.** Before the session ends, rewrite what worked into its general form, remove one-off scripts and dead ends, and keep one place that says what is in the folder and how to use it. Record the dead ends as a sentence each, so they are not tried again.
+- **Leave it tidy.** Before the session ends, remove one-off scripts and dead ends, and keep one place that says what is in the folder and how to use it. Record the dead ends as a sentence each, so they are not tried again.
 
-Use spare episodes to test a method on a new start, not only to get one fold. Choose the names, formats and layout yourself. If `work/` already holds files, they are this system so far: read them, use what holds up, and fix or replace what does not.
+Choose the names, formats and layout yourself. If `work/` already holds files, they are this system so far: read them, fold with what holds up, and fix or replace what does not.
 
 Use only the public Robot interface for sensing and acting.
