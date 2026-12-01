@@ -281,14 +281,20 @@ def main():
     parser.add_argument("--frame-every", type=int, default=5)
     parser.add_argument("--timeout", type=float, default=500,
                         help="seconds the simulator waits for the actor before the session ends")
-    parser.add_argument("--pose", type=float, nargs=6, metavar="N",
-                        help="start every episode with the garment at x y z roll pitch yaw, "
-                             "instead of the start the seed draws")
+    parser.add_argument("--pose", type=float, nargs="+", metavar="N",
+                        help="garment start as x y z roll pitch yaw, instead of the start the "
+                             "seed draws: six numbers for every episode, or six per episode")
     parser.add_argument("--choose-pose", action="store_true",
                         help="diagnosis only: let the actor place the garment at each reset")
     args = parser.parse_args()
     if args.budget <= 0 or args.episodes <= 0:
         parser.error("--budget and --episodes must be positive")
+    poses = None
+    if args.pose:
+        if len(args.pose) not in (6, 6 * args.episodes):
+            parser.error("--pose takes six numbers, or six for each episode")
+        poses = [args.pose[i:i + 6] for i in range(0, len(args.pose), 6)]
+        poses = poses * args.episodes if len(poses) == 1 else poses
     args.log.parent.mkdir(parents=True, exist_ok=True)
     os.umask(0o077)
     with args.log.open("x") as log:
@@ -296,7 +302,7 @@ def main():
                           episodes=args.episodes, frames=args.frames,
                           frame_every=args.frame_every, timeout=args.timeout,
                           choose_pose=args.choose_pose,
-                          poses=[args.pose] * args.episodes if args.pose else None)
+                          poses=poses)
         with server_for(session, args.port) as server:
             url_file = args.log.with_suffix(args.log.suffix + ".sim-url")
             with url_file.open("x") as output:

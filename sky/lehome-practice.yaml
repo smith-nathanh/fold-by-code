@@ -31,6 +31,9 @@ envs:
   LAUNDRY_KIND: top_long
   # "seed" for the start the seed draws, or six numbers from --start-pose.
   LAUNDRY_POSE: seed
+  LAUNDRY_EPISODES: "4"
+  LAUNDRY_MODEL: gpt-6.2-sol
+  LAUNDRY_MAX_COST: "8"
 setup: |
   env -u RHO_AGENT_API_KEY LAUNDRY_SIM_ONLY=1 bash scripts/prepare-lehome.sh
 run: |
@@ -65,4 +68,4 @@ run: |
     exit 1
   fi
   [ "$mode" = practice ] || [ "$mode" = practice-prior-work ] || { echo "unknown job mode: $mode"; exit 1; }
-  timeout 115m bash scripts/run-practice.sh
+  timeout 180m bash scripts/run-practice.sh

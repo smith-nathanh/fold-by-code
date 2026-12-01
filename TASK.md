@@ -108,8 +108,23 @@ When the fold is judged complete the episode ends with a done response whose rea
 
 An episode also ends when `remaining` reaches zero, and with reason `simulator_unstable` if the physics breaks down and the joint readings stop being physical. Slow down and avoid pressing the arms into the table when that happens.
 
-A session may give you more than one episode. `obs = r.reset()` abandons the current episode and starts the next with the same garment laid out as it was at the start, the arms at rest and a full `remaining`. Use it when the garment is in a worse state than a fresh start, or after an episode ends. It raises when `episodes_left` is zero. Files in `work/` and anything you have learned carry over; the garment's state does not.
+A session may give you more than one episode. `obs = r.reset()` abandons the current episode and starts the next with the same garment laid out flat again, the arms at rest and a full `remaining`. Use it when the garment is in a worse state than a fresh start, or after an episode ends. It raises when `episodes_left` is zero. The garment's position and angle on the table can differ from one episode to the next, and will differ in later sessions, so look before you act. Files in `work/` and anything you have learned carry over; the garment's state does not.
 
 The session ends if no targets arrive before `stall_seconds_left` runs out, so submit at least every 6 minutes; a one-step hold is enough. Between episodes the same clock runs until you call `r.reset()`.
 
-During practice, anything you want available next time can go in `work/`. Choose the names, formats and layout yourself. Each held-out trial gets its own copy. Use only the public Robot interface for sensing and acting.
+## What you are building
+
+This session is one step in building a system that folds many kinds of clothing. `work/` is that system: a persistent folder of notes, skills and code. It is handed from session to session.
+
+A later session brings a different start, and later still a different garment or a different kind of garment. Another agent will be working then, as you are now. It starts with this folder, uses it to fold, and debugs and refines it. So you are not writing something that has to run unattended, and you are not writing only for yourself. You are writing for a capable colleague who was not here.
+
+That decides what is worth saving:
+
+- **Save methods, not recordings.** A list of joint targets that folded this garment here will not fold it somewhere else. Code that finds the garment in the camera and acts relative to what it finds will.
+- **Take what varies as input.** Where the garment lies, how it is turned, its size and outline, and which kind it is.
+- **Say what you verified and what you did not.** Note which starts and garments a method has worked on, how often, and how it fails.
+- **Leave it tidy.** Before the session ends, rewrite what worked into its general form, remove one-off scripts and dead ends, and keep one place that says what is in the folder and how to use it. Record the dead ends as a sentence each, so they are not tried again.
+
+Use spare episodes to test a method on a new start, not only to get one fold. Choose the names, formats and layout yourself. If `work/` already holds files, they are this system so far: read them, use what holds up, and fix or replace what does not.
+
+Use only the public Robot interface for sensing and acting.

@@ -1,0 +1,99 @@
+# E005: a library that works across starts
+
+[E004](E004-grasp-hint.md) got one fold and [E004b](E004b-saved-files-new-start.md) showed what it saved was a recording: it did not work 5 cm away. E005 changes what the agent is asked to build. The goal is a system that folds many kinds of clothing, held in a persistent folder of notes, skills and code that passes from session to session and from garment to garment.
+
+E005 is the first stage: one pair of shorts, with the garment somewhere else in every episode.
+
+Can a stronger model, told the start will move and that it is building a library for a later agent, fold the shorts from several starts and leave methods that work from the camera?
+
+Wait for Nathan's go-ahead before launching cloud jobs.
+
+| | |
+|---|---|
+| Status | Designed on 2026-12-01. Not yet run |
+| Controller | rho-agent (pinned `d8c4176`) with `gpt-6.2-astra`, medium reasoning |
+| Run | One practice session on `Pant_Short_Seen_0`, eight episodes of 1,500 actions, each from a different start |
+| Starts with | An empty `work/` |
+| Limits | $15 of model spend, 150 minutes, 500 model calls |
+
+## What changes from E004
+
+| | E004 | E005 |
+|---|---|---|
+| Start | The same in every episode | Different in every episode |
+| Episodes | 4 | 8 |
+| Model | `gpt-6.2-sol` | `gpt-6.2-astra`, four times the price |
+| What the brief asks for | Fold the garment; save what you want | Fold the garment, and build a library a later agent will use on other starts and garments |
+| Spend cap | $8 | $15 |
+
+The grasp hint from E004 stays in the brief. The robot client, the action budget per episode and the scorer are unchanged.
+
+## What the brief now says
+
+The closing section of [TASK.md](TASK.md) is new. In summary:
+
+- `work/` is the system being built, and it is handed on.
+- Another agent will be in the loop later, with this folder, to fold other starts and garments and to debug and refine the library. The code does not have to run unattended.
+- Save methods that find the garment in the camera, not recordings of joint targets.
+- Take what varies as input: position, angle, size, kind of garment.
+- Record what was verified, on which starts, and how it fails.
+- Tidy the folder before the session ends.
+- Use spare episodes to test a method on a new start.
+
+The reset paragraph now says the garment's position and angle can differ between episodes and will differ in later sessions.
+
+Nothing about the scorer's landmarks or thresholds is added.
+
+## The starts
+
+The starts are the recorded start poses of the organizers' demonstrations for this garment, so each is known to be foldable: [E003a](E003a-replaying-demonstrations.md) replayed 24 of 25.
+
+| Set | Demonstrations | File |
+|---|---|---|
+| Practice, one per episode in this order | 1, 2, 4, 5, 6, 7, 8, 9 | `starts/pant_short_seen_0-practice.json` |
+| Held out for later evaluation | 3, 11 to 19 | `starts/pant_short_seen_0-held-out.json` |
+
+They spread over about 10 cm in x and 7 cm in y, with the garment turned differently in each. Only the poses are used. The agent never sees the demonstrations' motions. Demonstration 3 is E004b's start, and demonstration 10 is left out because its replay failed.
+
+## What this can and cannot show
+
+- **It can show** whether the agent folds from more than one start in a session, which nothing so far has.
+- **It can show** what kind of library it leaves: code that locates the garment and acts relative to it, or recordings again.
+- **It cannot show** that the library transfers. That is the next stage: a fresh agent with this folder on the held-out starts, then on other garments.
+- **Three things change at once** against E004: the model, the varied starts and the brief. A fold here does not say which one mattered.
+- **One session is one sample.**
+
+| Outcome | Meaning | Next |
+|---|---|---|
+| Folds from two or more starts, and the library works from the camera | The process produces something worth carrying forward | Evaluate the frozen library on held-out starts, then a second pair of shorts |
+| Folds once, or leaves recordings | The brief or the practice is still not forcing general methods | Read the session before spending on a hand-off |
+| No fold | Varied starts are too hard for one session from nothing | Consider starting from E004b's notes, or giving a locator |
+
+## Where this goes
+
+Each later stage is its own experiment, decided after the one before. Each starts with the previous stage's `work/`.
+
+| Stage | Garment | Tests |
+|---|---|---|
+| 1, this experiment | Shorts, first instance | Varied starts |
+| 2 | Shorts, another instance | A different size and cut |
+| 3 | Long trousers | The same fold on longer cloth, plus a second fold |
+| 4 | Short-sleeved top | A new fold |
+| 5 | Long-sleeved top | The garment E002 failed on |
+
+Between stages, a short evaluation gives the library to a fresh agent for one episode each on starts it has not practised, and counts folds.
+
+## What changed in the code
+
+- `scripts/submit-practice.py` takes `--starts`, `--model`, `--max-cost` and `--episodes`.
+- The bridge takes one start per episode.
+- The session's time limit is 150 minutes, up from 90, to fit eight episodes.
+- Astra's prices are entered as $8, $0.40 cached and $40 per million tokens, from third-party price lists. If they are wrong, the spend cap is off by the same factor.
+- rho-agent stays at the pinned commit. The newer version with Anthropic models is not needed for this run.
+
+## Running it
+
+```bash
+~/.local/share/uv/tools/skypilot/bin/python scripts/submit-practice.py --garment Pant_Short_Seen_0 --kind pant_short \
+  --starts starts/pant_short_seen_0-practice.json --model gpt-6.2-astra --max-cost 15
+```

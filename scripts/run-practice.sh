@@ -43,8 +43,12 @@ for rule in "-d 169.254.169.254 -j REJECT" "-o lo -p tcp ! --dport 8765 -j REJEC
 done
 # submit-practice.py --start-pose names a garment start other than the seed's.
 pose=()
-if [[ ${LAUNDRY_POSE:-seed} != seed ]]; then read -r -a pose <<< "--pose $LAUNDRY_POSE"; fi
-uv run --locked python -m laundry_robot.bridge --garment "${LAUNDRY_GARMENT:-Top_Long_Seen_0}" --kind "${LAUNDRY_KIND:-top_long}" --seed 0 --budget 1500 --episodes 4 ${pose[@]+"${pose[@]}"} --frames "$out/frames" --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
+starts=same
+if [[ ${LAUNDRY_POSE:-seed} != seed ]]; then
+  read -r -a pose <<< "--pose $LAUNDRY_POSE"
+  if (( ${#pose[@]} > 7 )); then starts=varied; fi
+fi
+uv run --locked python -m laundry_robot.bridge --garment "${LAUNDRY_GARMENT:-Top_Long_Seen_0}" --kind "${LAUNDRY_KIND:-top_long}" --seed 0 --budget 1500 --episodes "${LAUNDRY_EPISODES:-4}" ${pose[@]+"${pose[@]}"} --frames "$out/frames" --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
 bridge=$!
 sim=""
 cleanup() {
@@ -65,4 +69,4 @@ bash scripts/run-agent-sim.sh "$out/episode.jsonl.sim-url" > "$out/sim.log" 2>&1
 sim=$!
 # Use the actor's own uid; no cloud keys in its environment. Only that uid can
 # enter the workspace. The two paths are ones the trial must find unreadable.
-printf '%s\n' "$key" | timeout 102m sudo -u laundryactor -H env -i -C "$actor_dir/workspace" HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/bin:/bin" "$actor_dir/venv/bin/python" run_trial.py "$out" "$root"
+printf '%s\n' "$key" | timeout 165m sudo -u laundryactor -H env -i -C "$actor_dir/workspace" LAUNDRY_MODEL="${LAUNDRY_MODEL:-gpt-6.2-sol}" LAUNDRY_MAX_COST="${LAUNDRY_MAX_COST:-8}" LAUNDRY_STARTS="$starts" HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/bin:/bin" "$actor_dir/venv/bin/python" run_trial.py "$out" "$root"

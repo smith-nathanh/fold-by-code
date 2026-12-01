@@ -2,6 +2,7 @@
 from datetime import datetime, timezone
 from pathlib import Path
 import argparse
+import json
 import shutil
 import subprocess
 import tarfile
@@ -30,7 +31,18 @@ def main():
                         choices=["top_long", "top_short", "pant_long", "pant_short"])
     parser.add_argument("--start-pose", type=float, nargs=6, metavar="N",
                         help="garment start for every episode: x y z roll pitch yaw")
+    parser.add_argument("--starts", type=Path,
+                        help="JSON list of garment starts, one episode from each in order")
+    parser.add_argument("--episodes", type=int, default=4, help="ignored with --starts")
+    parser.add_argument("--model", default="gpt-6.2-sol", choices=["gpt-6.2-sol", "gpt-6.2-astra"])
+    parser.add_argument("--max-cost", type=float, default=8, help="model spend cap in USD")
     args = parser.parse_args()
+    poses = [args.start_pose] if args.start_pose else []
+    if args.starts:
+        poses = [entry["pose"] for entry in json.loads(args.starts.read_text())]
+        args.episodes = len(poses)
+    if any(len(pose) != 6 for pose in poses):
+        parser.error("every start is six numbers")
     if args.prior_work and not args.prior_work.is_dir():
         parser.error(f"{args.prior_work} is not a folder")
     repo = Path(__file__).resolve().parents[1]
@@ -63,7 +75,9 @@ def main():
         task = sky.Task.from_yaml(str(repo / "sky/lehome-practice.yaml"))
         task.workdir = str(stage)
         task.update_envs({"LAUNDRY_GARMENT": args.garment, "LAUNDRY_KIND": args.kind,
-                          "LAUNDRY_POSE": " ".join(map(repr, args.start_pose)) if args.start_pose else "seed"})
+                          "LAUNDRY_POSE": " ".join(repr(float(x)) for pose in poses for x in pose) or "seed",
+                          "LAUNDRY_EPISODES": str(args.episodes), "LAUNDRY_MODEL": args.model,
+                          "LAUNDRY_MAX_COST": repr(args.max_cost)})
         task.update_secrets({"RHO_AGENT_API_KEY": key})
         # The VM stops when idle. A stopped VM can restart only in its own zone,
         # so the results are copied here while it is still up.

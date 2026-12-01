@@ -14,9 +14,14 @@ import subprocess
 
 # scripts/run-practice.sh and sky/lehome-practice.yaml allow for MAX_WALL_MINUTES
 # plus simulator start-up; raise their timeouts together with this one.
-MAX_COST_USD = 8
-MAX_WALL_MINUTES = 90
-MAX_TURNS = 300
+MAX_COST_USD = float(os.environ.get("LAUNDRY_MAX_COST", 8))
+MAX_WALL_MINUTES = 150
+MAX_TURNS = 500
+# USD per million tokens: input, cached input, output. The pinned rho-agent has
+# no table entry for these models. Sol's are from LiteLLM's list; Astra's are
+# from third-party price lists. Both double above 272K input tokens, which
+# compact_at_tokens below keeps the session under.
+PRICES = {"gpt-6.2-sol": ("2", "0.1", "10"), "gpt-6.2-astra": ("8", "0.4", "40")}
 
 PREFLIGHT = """
 import glob, os, socket, sys
@@ -49,12 +54,10 @@ async def main():
     workspace = Path.cwd()
     store = workspace.parent / "sessions"
     store.mkdir(mode=0o700)
-    model = "gpt-6.2-sol"
-    # The pinned rho-agent has no table entry for this model. USD per million
-    # tokens from LiteLLM's list, same as gpt-6.1-sol; they double above 272K
-    # input tokens, which compact_at_tokens below keeps the session under.
-    os.environ.update(RHO_AGENT_PRICE_INPUT="2", RHO_AGENT_PRICE_CACHED_INPUT="0.1",
-                      RHO_AGENT_PRICE_OUTPUT="10")
+    model = os.environ.get("LAUNDRY_MODEL", "gpt-6.2-sol")
+    price = PRICES[model]
+    os.environ.update(RHO_AGENT_PRICE_INPUT=price[0], RHO_AGENT_PRICE_CACHED_INPUT=price[1],
+                      RHO_AGENT_PRICE_OUTPUT=price[2])
     if not can_price(model, prices_from_env()):
         raise RuntimeError("Missing model price for cost accounting")
     access = Access(deny_read=Access().deny_read + (str(store),))
@@ -85,11 +88,13 @@ async def main():
     (workspace / "session.json").write_text(json.dumps(dict(
         deadline_unix=time.time() + MAX_WALL_MINUTES * 60, max_model_calls=MAX_TURNS,
         max_cost_usd=MAX_COST_USD)))
-    carried = ("work/ holds what an earlier practice session on this same garment and start "
-               "saved for you; read it before you act. " if any((workspace / "work").iterdir()) else "")
+    carried = ("work/ holds the library earlier sessions saved; read it before you act. "
+               if any((workspace / "work").iterdir()) else "")
+    starts = ("each with the garment laid out somewhere else" if os.environ.get("LAUNDRY_STARTS") == "varied"
+              else "from the same start")
     result = await session.run(
         "Read TASK.md and fold the garment. This is a practice session with several "
-        "episodes from the same start; r.spec() says how many. " + carried +
+        f"episodes, {starts}; r.spec() says how many. " + carried +
         f"You have at most {MAX_WALL_MINUTES} minutes, {MAX_TURNS} model calls and "
         f"${MAX_COST_USD} of model spend. The session stops without warning at whichever "
         "comes first, so save anything worth keeping to work/ as you go.",
