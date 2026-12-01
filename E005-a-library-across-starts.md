@@ -4,17 +4,17 @@
 
 E005 is the first stage: one pair of shorts, with the garment somewhere else in every episode.
 
-Can a stronger model, told the start will move and that it is building a library for a later agent, fold the shorts from several starts and leave methods that work from the camera?
+Can the same model, told the start will move and that it is building a library for a later agent, fold the shorts from several starts and leave methods that work from the camera?
 
 Wait for Nathan's go-ahead before launching cloud jobs.
 
 | | |
 |---|---|
 | Status | Designed on 2026-12-01. Not yet run |
-| Controller | rho-agent (pinned `d8c4176`) with `gpt-6.2-astra`, medium reasoning |
+| Controller | rho-agent (pinned `d8c4176`) with `gpt-6.2-sol`, medium reasoning, as in E004 |
 | Run | One practice session on `Pant_Short_Seen_0`, eight episodes of 1,500 actions, each from a different start |
 | Starts with | An empty `work/` |
-| Limits | $15 of model spend, 150 minutes, 500 model calls |
+| Limits | $8 of model spend, 150 minutes, 500 model calls |
 
 ## What changes from E004
 
@@ -22,11 +22,10 @@ Wait for Nathan's go-ahead before launching cloud jobs.
 |---|---|---|
 | Start | The same in every episode | Different in every episode |
 | Episodes | 4 | 8 |
-| Model | `gpt-6.2-sol` | `gpt-6.2-astra`, four times the price |
 | What the brief asks for | Fold the garment; save what you want | Fold the garment, and build a library a later agent will use on other starts and garments |
-| Spend cap | $8 | $15 |
+| Time limit | 90 minutes | 150 minutes |
 
-The grasp hint from E004 stays in the brief. The robot client, the action budget per episode and the scorer are unchanged.
+The model, its reasoning setting and the spend cap are the same as in E004, so a difference in outcome comes from the starts, the episodes or the brief. The grasp hint stays in the brief. The robot client, the action budget per episode and the scorer are unchanged.
 
 ## What the brief now says
 
@@ -60,14 +59,14 @@ They spread over about 10 cm in x and 7 cm in y, with the garment turned differe
 - **It can show** whether the agent folds from more than one start in a session, which nothing so far has.
 - **It can show** what kind of library it leaves: code that locates the garment and acts relative to it, or recordings again.
 - **It cannot show** that the library transfers. That is the next stage: a fresh agent with this folder on the held-out starts, then on other garments.
-- **Three things change at once** against E004: the model, the varied starts and the brief. A fold here does not say which one mattered.
+- **Two things change together** against E004: the varied starts and the brief, with more episodes to fit them. They belong together, since the brief describes the varied starts. The model is held fixed.
 - **One session is one sample.**
 
 | Outcome | Meaning | Next |
 |---|---|---|
 | Folds from two or more starts, and the library works from the camera | The process produces something worth carrying forward | Evaluate the frozen library on held-out starts, then a second pair of shorts |
 | Folds once, or leaves recordings | The brief or the practice is still not forcing general methods | Read the session before spending on a hand-off |
-| No fold | Varied starts are too hard for one session from nothing | Consider starting from E004b's notes, or giving a locator |
+| No fold | Varied starts are too hard for this model in one session from nothing | Try `gpt-6.2-astra` on the same design, or give a locator |
 
 ## Where this goes
 
@@ -88,12 +87,12 @@ Between stages, a short evaluation gives the library to a fresh agent for one ep
 - `scripts/submit-practice.py` takes `--starts`, `--model`, `--max-cost` and `--episodes`.
 - The bridge takes one start per episode.
 - The session's time limit is 150 minutes, up from 90, to fit eight episodes.
-- Astra's prices are entered as $8, $0.40 cached and $40 per million tokens, from third-party price lists. If they are wrong, the spend cap is off by the same factor.
-- rho-agent stays at the pinned commit. The newer version with Anthropic models is not needed for this run.
+- `--model gpt-6.2-astra` is available for a later run. Its prices are entered as $8, $0.40 cached and $40 per million tokens, from third-party price lists.
+- rho-agent stays at the pinned commit.
 
 ## Running it
 
 ```bash
 ~/.local/share/uv/tools/skypilot/bin/python scripts/submit-practice.py --garment Pant_Short_Seen_0 --kind pant_short \
-  --starts starts/pant_short_seen_0-practice.json --model gpt-6.2-astra --max-cost 15
+  --starts starts/pant_short_seen_0-practice.json
 ```
