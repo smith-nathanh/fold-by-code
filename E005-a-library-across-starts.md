@@ -10,7 +10,7 @@ Wait for Nathan's go-ahead before launching cloud jobs.
 
 | | |
 |---|---|
-| Status | First launch on 2026-12-01 failed on the simulator before the agent could act. Not yet rerun. See [First launch](#first-launch) |
+| Status | Two launches on 2026-12-01 failed on the simulator before the agent could act. Nothing tested yet. See [First launch](#first-launch) |
 | Controller | rho-agent (pinned `d8c4176`) with `gpt-6.2-sol`, medium reasoning, as in E004 |
 | Run | One practice session on `Pant_Short_Seen_0`, eight episodes of 1,500 actions, each from a different start |
 | Starts with | An empty `work/` |
@@ -86,11 +86,23 @@ Between stages, a short evaluation gives the library to a fresh agent for one ep
 
 The first launch tested nothing. The simulator process aborted as it ran the first of the agent's first 207 actions, about three minutes into the session. The agent got no more camera frames, could not start another episode, and stopped after ten minutes having spent $0.37. It saved a plan it could not check.
 
-- **Cause not found.** The simulator's log shows only its abort handler, with no error before it. Seven earlier agent sessions on this VM image did not do this.
+- **Cause not found.** The simulator's log shows only its abort handler, with no error before it. Earlier agent sessions on this VM image did not do this.
 - **Not obviously the new options.** The start pose was placed and logged correctly, and that start folded when its demonstration was replayed in E003a. This does not rule them out.
 - **A second fault it exposed.** When the simulator dies, the bridge keeps telling the agent that episodes are left. It should end the session with a clear reason.
 
 Results are in `results/laundry-practice-20261201T0315Z-job-7/practice-20261201T031737Z/`.
+
+A second launch the same day aborted at the same point, so this is not a one-off. One pattern separates the failures from the sessions that worked: how long the simulator waited for its first action.
+
+| Session | Wait from garment reset to first action | Simulator |
+|---|---|---|
+| E004 | 75 s | Ran |
+| E004a | 17 s | Ran |
+| E004b | 75 s | Ran |
+| E005, first launch | 136 s | Aborted |
+| E005, second launch | 144 s | Aborted |
+
+With the longer brief the agent reads and plans for longer before it moves. Whether the wait is the cause is not established; it is the next thing to test, in a debug session with no model.
 
 ## What changed in the code
 
