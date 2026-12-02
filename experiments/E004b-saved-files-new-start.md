@@ -4,7 +4,7 @@
 
 Do the notes and tooling from E004 help the agent fold the shorts from a start it has not seen?
 
-Everything else is as in E004a: the same garment, the same brief with the grasp hint, model, limits and inherited folder. Wait for Nathan's go-ahead before launching cloud jobs.
+Everything else is as in E004a: the same garment, the same brief with the grasp hint, model, limits and inherited folder.
 
 | | |
 |---|---|

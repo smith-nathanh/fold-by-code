@@ -7,4 +7,4 @@ resources:
 run: |
   export PATH="$HOME/.local/bin:$PATH"
   out="$HOME/laundry-work/results/lift-$(date -u +%Y%m%dT%H%M%SZ)"
-  uv run --locked python -m laundry_robot.motion_check --lift "$out" || { tail -45 "$out/sim.log" | sed -E 's@/sim/[A-Za-z0-9_-]+@/sim/REDACTED@g'; exit 1; }
+  uv run --locked python -m foldkit.motion_check --lift "$out" || { tail -45 "$out/sim.log" | sed -E 's@/sim/[A-Za-z0-9_-]+@/sim/REDACTED@g'; exit 1; }

@@ -4,8 +4,6 @@ Four agent sessions never got a grasp to hold through a carry. [E003b](E003b-why
 
 Can the agent fold the shorts once it is told how to grasp?
 
-Wait for Nathan's go-ahead before launching cloud jobs.
-
 | | |
 |---|---|
 | Status | Ran on 2026-11-30. The agent folded the shorts in its third episode, the first fold by the agent. See [Result](#result) |

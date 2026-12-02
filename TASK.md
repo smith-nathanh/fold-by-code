@@ -1,7 +1,7 @@
 Fold the single garment on the table. It may be a long-sleeved top, a short-sleeved top, long trousers or shorts; work out which from the cameras. You have three cameras and two SO-101 arms. Work from this directory. Use Python from the terminal to import the robot client. This example reads a camera frame without moving anything.
 
 ```python
-from laundry_robot import Robot
+from foldkit import Robot
 r = Robot()
 print(r.spec())
 obs = r.observe()

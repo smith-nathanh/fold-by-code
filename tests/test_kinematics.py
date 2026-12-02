@@ -2,9 +2,9 @@ import unittest
 
 import numpy as np
 
-from laundry_robot import Robot
-from laundry_robot.kinematics import _tip_and_jacobian
-from laundry_robot.motion_check import lift_problems
+from foldkit import Robot
+from foldkit.kinematics import _tip_and_jacobian
+from foldkit.motion_check import lift_problems
 
 
 class KinematicsTest(unittest.TestCase):
@@ -25,7 +25,7 @@ class KinematicsTest(unittest.TestCase):
                 self.assertEqual(target[start+5:], joints[start+5:])
 
     def test_tilt_and_roll_targets(self):
-        from laundry_robot.kinematics import cartesian_path, gripper_pose, gripper_tilt
+        from foldkit.kinematics import cartesian_path, gripper_pose, gripper_tilt
         # Level and pointing away from the base at the zero pose.
         self.assertAlmostEqual(gripper_tilt([0]*12, "left"), np.pi / 2, places=4)
         goal = [.22, .04, .06]
@@ -49,7 +49,7 @@ class KinematicsTest(unittest.TestCase):
             Robot.ik({"joints": [0]*12}, "left", [0, 0, 2])
 
     def test_cartesian_path_interpolates_tilt_roll_and_gripper(self):
-        from laundry_robot.kinematics import cartesian_path, gripper_tilt
+        from foldkit.kinematics import cartesian_path, gripper_tilt
         start = Robot.ik_to([0]*12, "right", [.22, .04, .06], tilt=0.0, roll=0.1)
         start[11] = 0.5
         rows = cartesian_path(start, {"right": [.25, .00, .08]}, 10, ease=False,
@@ -130,7 +130,7 @@ class SceneTest(unittest.TestCase):
              "top_camera_intrinsics": [[481.97, 0, 320], [0, 481.97, 240], [0, 0, 1]]}
 
     def test_frames_and_camera_round_trip(self):
-        from laundry_robot.scene import Scene, decode_depth
+        from foldkit.scene import Scene, decode_depth
         import base64
         scene = Scene(self.facts)
         # An arm's forward (+x) is toward the table (+y in the world).
@@ -159,6 +159,6 @@ class SceneTest(unittest.TestCase):
         self.assertEqual(len(points), len(pixels))
 
     def test_missing_calibration_is_reported(self):
-        from laundry_robot.scene import Scene
+        from foldkit.scene import Scene
         with self.assertRaisesRegex(RuntimeError, "unavailable"):
             Scene({"left_base_position": [0, 0, 0]})

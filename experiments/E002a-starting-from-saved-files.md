@@ -4,7 +4,7 @@
 
 Does a fresh session that starts with those files fold the top, or at least get further than the session that wrote them?
 
-Everything else is as in E002: the same garment, seed and start, the same client, brief and limits. Wait for Nathan's go-ahead before launching cloud jobs.
+Everything else is as in E002: the same garment, seed and start, the same client, brief and limits.
 
 | | |
 |---|---|

@@ -32,12 +32,19 @@ cp scripts/practice-agent.py "$actor_dir/workspace/run_trial.py"
 if [[ ${LAUNDRY_HAS_DEV_REPORT:-0} == 1 && -f dev-report.md ]]; then
   cp dev-report.md "$actor_dir/workspace/DEV_REPORT.md"
 fi
-# Install the harness from a local source archive of the user's checked commit.
-tar -xf rho-source.tar -C "$actor_dir"
+# Install rho-agent from the pinned GitHub spec (or staged local archive if --rho-repo was used).
 export UV_PYTHON_INSTALL_DIR="$actor_dir/python" UV_LINK_MODE=copy
 uv python install 3.11
 uv venv --python "$(uv python find --managed-python 3.11)" "$actor_dir/venv"
-uv pip install --python "$actor_dir/venv/bin/python" "$actor_dir/rho-src[anthropic]" numpy pillow
+if [[ -n ${LAUNDRY_RHO_SPEC:-} ]]; then
+  uv pip install --python "$actor_dir/venv/bin/python" "$LAUNDRY_RHO_SPEC" numpy pillow
+elif [[ -f rho-source.tar ]]; then
+  tar -xf rho-source.tar -C "$actor_dir"
+  uv pip install --python "$actor_dir/venv/bin/python" "$actor_dir/rho-src[anthropic]" numpy pillow
+else
+  echo "Neither LAUNDRY_RHO_SPEC nor rho-source.tar was provided" >&2
+  exit 1
+fi
 sudo chown -R laundryactor:laundryactor "$actor_dir"
 # The actor needs the bridge and the model API. Keep it away from the cloud
 # metadata service, which hands out this VM's credentials, and from every other
@@ -61,7 +68,7 @@ elif [[ ${LAUNDRY_POSE:-seed} != seed ]]; then
   read -r -a pose <<< "--pose $LAUNDRY_POSE"
   if (( ${#pose[@]} > 7 )); then starts=varied; fi
 fi
-uv run --locked python -m laundry_robot.bridge --garment "${LAUNDRY_GARMENT:-Top_Long_Seen_0}" --kind "${LAUNDRY_KIND:-top_long}" --seed 0 --budget "${LAUNDRY_BUDGET:-1500}" --episodes "${LAUNDRY_EPISODES:-4}" --max-attempts-per-start "${LAUNDRY_MAX_ATTEMPTS_PER_START:-3}" ${pool[@]+"${pool[@]}"} ${pose[@]+"${pose[@]}"} ${seeds[@]+"${seeds[@]}"} --frames "$out/frames" --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
+uv run --locked python -m foldkit.bridge --garment "${LAUNDRY_GARMENT:-Top_Long_Seen_0}" --kind "${LAUNDRY_KIND:-top_long}" --seed 0 --budget "${LAUNDRY_BUDGET:-1500}" --episodes "${LAUNDRY_EPISODES:-4}" --max-attempts-per-start "${LAUNDRY_MAX_ATTEMPTS_PER_START:-3}" ${pool[@]+"${pool[@]}"} ${pose[@]+"${pose[@]}"} ${seeds[@]+"${seeds[@]}"} --frames "$out/frames" --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
 bridge=$!
 sim=""
 cleanup() {

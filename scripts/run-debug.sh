@@ -6,7 +6,7 @@ set -euo pipefail
 export PATH="$HOME/.local/bin:$PATH"
 out="$HOME/laundry-work/results/debug-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$out"
-uv run --locked python -m laundry_robot.bridge --garment "${LAUNDRY_GARMENT:-Top_Long_Seen_0}" --kind "${LAUNDRY_KIND:-top_long}" --seed 0 --budget 900 --episodes 300 --timeout 3600 --choose-pose --frames "$out/frames" --frame-every 10 --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
+uv run --locked python -m foldkit.bridge --garment "${LAUNDRY_GARMENT:-Top_Long_Seen_0}" --kind "${LAUNDRY_KIND:-top_long}" --seed 0 --budget 900 --episodes 300 --timeout 3600 --choose-pose --frames "$out/frames" --frame-every 10 --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
 bridge=$!
 trap 'kill "$bridge" 2>/dev/null || true' EXIT
 for i in {1..90}; do

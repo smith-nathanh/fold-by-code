@@ -23,7 +23,7 @@ import sys
 REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
-from laundry_robot.autoresearch import (
+from foldkit.autoresearch import (
     append_tsv,
     extract_round_cost,
     format_cat_cell,
@@ -32,7 +32,7 @@ from laundry_robot.autoresearch import (
     pick_next_target,
     should_keep,
 )
-from laundry_robot.eval_suite import CATEGORIES, load_suite, render_dev_report, summarize_suite
+from foldkit.eval_suite import CATEGORIES, load_suite, render_dev_report, summarize_suite
 
 
 def _run_submit(sky_python: Path, args: list[str], dry_run: bool) -> Path | None:
@@ -115,6 +115,8 @@ def main():
     parser.add_argument("--plateau-rounds", type=int, default=None,
                         help="consecutive discards before stopping (defaults to 2 for agent-driven, 3 for single-category)")
     parser.add_argument("--max-category-drop", type=int, default=1)
+    parser.add_argument("--env-file", type=Path, default=None,
+                        help="optional .env file passed through to submit-practice.py")
     parser.add_argument("--sky-python", type=Path,
                         default=Path.home() / ".local/share/uv/tools/skypilot/bin/python")
     parser.add_argument("--dry-run", action="store_true",
@@ -225,6 +227,8 @@ def main():
                 ]
                 if champion_dir.exists():
                     submit_args += ["--prior-work", str(champion_dir)]
+                if args.env_file is not None:
+                    submit_args += ["--env-file", str(args.env_file)]
             else:
                 last_discarded = state.get("last_discarded_category")
                 skip = {last_discarded} if last_discarded else None
@@ -251,6 +255,8 @@ def main():
                 ]
                 if champion_dir.exists():
                     submit_args += ["--prior-work", str(champion_dir)]
+                if args.env_file is not None:
+                    submit_args += ["--env-file", str(args.env_file)]
             practice_res = _run_submit(args.sky_python, submit_args, args.dry_run)
             if args.dry_run:
                 print("[dry-run] Would next run zero-shot Dev verifier and KEEP/DISCARD.")

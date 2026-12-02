@@ -6,7 +6,7 @@ from pathlib import Path
 import sys
 import time
 
-from laundry_robot import Robot
+from foldkit import Robot
 from rho_agent import Access, Agent, AgentConfig, SessionStore
 from rho_agent.client.pricing import can_price, prices_from_env
 from rho_agent.sandbox import create_sandbox
@@ -28,7 +28,7 @@ PRICES = {"gpt-6.2-sol": ("2", "0.1", "10"), "gpt-6.2-astra": ("8", "0.4", "40")
 PREFLIGHT = """
 import glob, os, socket, sys
 sys.path.insert(0, os.getcwd())
-from laundry_robot import Robot
+from foldkit import Robot
 assert 'joints' in Robot().observe(), 'bridge gave no observation'
 for path in sys.argv[1:]:
     assert not os.access(path, os.R_OK), path + ' is readable by the actor'
@@ -39,7 +39,7 @@ for entry in glob.glob('/proc/[0-9]*/cmdline'):
         command = open(entry, 'rb').read()
     except OSError:
         continue
-    assert b'sim-observer' not in command and b'laundry_robot.bridge' not in command, \\
+    assert b'sim-observer' not in command and b'foldkit.bridge' not in command, \\
         'the simulator or bridge process is visible to the actor'
 probe = socket.socket()
 probe.settimeout(3)

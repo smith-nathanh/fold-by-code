@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from laundry_robot.autoresearch import (
+from foldkit.autoresearch import (
     TSV_COLUMNS,
     append_tsv,
     extract_round_cost,
@@ -12,7 +12,7 @@ from laundry_robot.autoresearch import (
     pick_next_target,
     should_keep,
 )
-from laundry_robot.eval_suite import (
+from foldkit.eval_suite import (
     group_tasks_by_garment,
     load_suite,
     render_dev_report,

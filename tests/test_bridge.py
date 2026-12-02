@@ -5,8 +5,8 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 import unittest
 
-from laundry_robot import Robot
-from laundry_robot.bridge import Session, server_for
+from foldkit import Robot
+from foldkit.bridge import Session, server_for
 
 
 def observation():
@@ -455,7 +455,7 @@ class BridgeTest(unittest.TestCase):
 
 class DemoReplayTest(unittest.TestCase):
     def test_each_demonstration_gets_its_pose_and_its_commands(self):
-        from laundry_robot.demo_replay import HOLD, replay
+        from foldkit.demo_replay import HOLD, replay
 
         demos = [{"index": 3, "pose": [0.1, 0.2, 0.67, 1, 2, 90], "actions": [[0.1]*12, [0.2]*12]},
                  {"index": 8, "pose": [-0.1, 0, 0.67, 3, 4, 90], "actions": [[0.3]*12]}]

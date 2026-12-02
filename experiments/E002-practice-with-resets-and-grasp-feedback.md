@@ -2,7 +2,7 @@
 
 [E001](E001-rho-agent-on-lehome.md) ran one practice trial and did not fold the top. E002 asks whether the same agent folds it once the three things that held it back are addressed: no usable sign of a grasp, one attempt per session, and no control of which way the gripper points.
 
-The design, the fold descriptions and what to disclose are unchanged from E001. The agent's instructions are in [TASK.md](TASK.md). Wait for Nathan's go-ahead before launching cloud jobs.
+The design, the fold descriptions and what to disclose are unchanged from E001. The agent's instructions are in [TASK.md](../TASK.md).
 
 | | |
 |---|---|

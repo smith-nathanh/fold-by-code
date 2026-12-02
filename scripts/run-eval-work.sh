@@ -25,7 +25,7 @@ import time
 from pathlib import Path
 
 sys.path.insert(0, os.getcwd())
-from laundry_robot import Robot
+from foldkit import Robot
 
 module = os.environ["LAUNDRY_EVAL_MODULE"]
 episodes = int(os.environ["LAUNDRY_EPISODES"])
@@ -84,7 +84,7 @@ fi
 episodes="${LAUNDRY_EPISODES:-1}"
 budget="${LAUNDRY_BUDGET:-600}"
 module="${LAUNDRY_EVAL_MODULE:?missing LAUNDRY_EVAL_MODULE}"
-uv run --locked python -m laundry_robot.bridge \
+uv run --locked python -m foldkit.bridge \
   --garment "${LAUNDRY_GARMENT:-Pant_Short_Seen_0}" --kind "${LAUNDRY_KIND:-pant_short}" \
   --seed 0 --budget "$budget" --episodes "$episodes" --max-attempts-per-start 1 \
   ${pose[@]+"${pose[@]}"} --frames "$out/frames" --log "$out/episode.jsonl" \

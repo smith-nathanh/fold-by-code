@@ -6,8 +6,6 @@ Before spending evaluation runs on held-out starts with a library we already kno
 
 Can a second agent inheriting E005's `work/` repo refactor, speed up, and harden it—using only the same 8 practice starts—so it folds across starts reliably on the first try and under 600 steps?
 
-Wait for Nathan's go-ahead before launching cloud jobs.
-
 | | |
 |---|---|
 | Status | Ran twice on 2026-12-02 UTC: **GPT-6.2 Sol** (Job 12, `1913631`): **0/8** starts folded; **Claude Fable 5.2** (Job 13, `ce8f253`, medium reasoning): **6/8 starts folded (6/6 consecutive once fixed), 100% autonomous, 179–299 steps** (median 179 steps!). Ready for held-out shorts evaluation. See [Result](#result) and [Paired run: Claude Fable 5.2](#paired-run-claude-fable-52-job-13) |
@@ -37,7 +35,7 @@ Holding the model, starts, client, and scorer fixed isolates the effect of secon
 
 ## What the agent is told
 
-Rather than adding a one-off prompt override, the real evaluation bar now lives permanently in [TASK.md](TASK.md) (and the standard inherited-library kickoff in `scripts/practice-agent.py`), so every future session knows the target from turn 1:
+Rather than adding a one-off prompt override, the real evaluation bar now lives permanently in [TASK.md](../TASK.md) (and the standard inherited-library kickoff in `scripts/practice-agent.py`), so every future session knows the target from turn 1:
 
 - **Final evaluation bar in `TASK.md`:** Unseen starts and garments are evaluated with **1 episode per garment (no resets) and a 600-step budget**, so methods should aim for reliable, **first-try autonomous folds well under 600 steps (ideally 200–450 steps)** without relying on manual pixel-picking.
 - **Inherited-library framing in `practice-agent.py`:** Tells the agent to read `work/README.md` and `git -C work log`, identify where the current library falls short (step count, first-try reliability, autonomy without manual pixel picks, or new starts/garments), and refactor, speed up, or extend it cleanly.

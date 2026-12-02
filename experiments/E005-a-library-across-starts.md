@@ -6,8 +6,6 @@ E005 is the first stage: one pair of shorts, with the garment somewhere else in 
 
 Can the same model, told the start will move and that it is building a library for a later agent, fold the shorts from several starts and leave methods that work from the camera?
 
-Wait for Nathan's go-ahead before launching cloud jobs.
-
 | | |
 |---|---|
 | Status | Ran end to end on 2026-12-02 UTC (commit `1000c4e`, Job 11). **All 8 of 8 distinct practice starts folded** in 13 of 14 episodes, leaving a clean, offline-tested camera-driven library in `work/`. See [Result](#result) |
@@ -30,7 +28,7 @@ The model (`gpt-6.2-sol`, medium reasoning), spend cap ($8), action budget per e
 
 ## What the brief now says
 
-The closing section of [TASK.md](TASK.md) is new. In summary:
+The closing section of [TASK.md](../TASK.md) is new. In summary:
 
 - `work/` is the system being built, and it is handed on.
 - Another agent will be in the loop later, with this folder, to fold other starts and garments and to debug and refine the library. The code does not have to run unattended.
@@ -175,7 +173,7 @@ The library is genuinely camera-driven, depth-based (table-plane segmentation ra
 
 ## What changed in the code
 
-Full breakdown and rationale are recorded in [notes/2026-12-01-harness-and-library-upgrades.md](notes/2026-12-01-harness-and-library-upgrades.md).
+Full breakdown and rationale are recorded in [notes/2026-12-01-harness-and-library-upgrades.md](../notes/2026-12-01-harness-and-library-upgrades.md).
 
 - `scripts/submit-practice.py` takes `--starts`, `--episodes` (can exceed `len(--starts)` to allow per-start retries), `--max-attempts-per-start`, `--model`, `--reasoning-effort`, `--no-consolidate`, and `--max-cost`.
 - The bridge supports a pool of distinct starts with decoupled retry (`r.reset(same_start=True)`, capped per start and forbidden after a fold succeeds on that start) vs. advance (`r.reset()`, always advancing to an unfolded start when available).

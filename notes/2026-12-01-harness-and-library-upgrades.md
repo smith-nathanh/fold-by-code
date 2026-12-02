@@ -1,6 +1,6 @@
 # Harness, Client, and Library-Handoff Upgrades (2026-12-01)
 
-Summary of improvements made prior to re-running [E005](../E005-a-library-across-starts.md), motivated by lessons from E001–E004b and the aborted E005 launches.
+Summary of improvements made prior to re-running [E005](../experiments/E005-a-library-across-starts.md), motivated by lessons from E001–E004b and the aborted E005 launches.
 
 ## Motivation
 
@@ -46,7 +46,7 @@ Summary of improvements made prior to re-running [E005](../E005-a-library-across
 - Removed the misleading `gripper_load` grasp-detection recommendation for thin cloth in favor of lift + overhead depth/camera checks.
 - Documented SO-101 jaw/roll conventions (fixed vs. moving jaw, `roll=0` vs. `±π/2`, fingertip vs. hardware clearance, table-contact instability).
 - Documented `r.rgb`, interpolated `cartesian_path`, terminal `done` frames, `r.reset(same_start=True)` vs. `r.reset()`, `scratch/` vs. git-backed `work/`, and saving lightweight observation fixtures in `work/fixtures/` for fast offline regression testing.
-- Updated [E005-a-library-across-starts.md](../E005-a-library-across-starts.md) with the new capabilities and suggested launch command.
+- Updated [E005-a-library-across-starts.md](../experiments/E005-a-library-across-starts.md) with the new capabilities and suggested launch command.
 
 ## Verification
 

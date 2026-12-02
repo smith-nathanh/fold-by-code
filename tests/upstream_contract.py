@@ -10,8 +10,8 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from laundry_robot import Robot
-from laundry_robot.bridge import Session, server_for
+from foldkit import Robot
+from foldkit.bridge import Session, server_for
 
 
 def main(root):

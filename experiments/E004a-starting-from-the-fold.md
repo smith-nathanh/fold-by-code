@@ -4,7 +4,7 @@
 
 Does a fresh session that starts with those files fold the shorts again, and how quickly?
 
-Everything else is as in E004: the same garment, seed and start, the same brief with the grasp hint, model and limits. Wait for Nathan's go-ahead before launching cloud jobs.
+Everything else is as in E004: the same garment, seed and start, the same brief with the grasp hint, model and limits.
 
 | | |
 |---|---|

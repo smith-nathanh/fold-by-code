@@ -1,70 +1,98 @@
-# Laundry bot
+# fold-by-code
 
-Train and evaluate a two-arm policy that can eventually extract one garment, spread it, fold it, and place it on a stack. The first reproducible target is a fold from a single flat garment in the LeHome simulator. No physical arms are required.
+Can a terminal coding agent write, debug, and evolve a reusable Python control library that folds deformable garments in simulation—without training a neural policy?
 
-The latest result is [E006a: zero-shot evaluation of `work.fold` on held-out shorts starts](E006a-zero-shot-held-out-shorts.md), where running Job 13's frozen `work.fold` completely zero-shot ($0.00 model spend, 1 episode/start, 600-step budget) folded **4 of 10** held-out starts (3/9 virgin starts) in **179 steps each** and exposed a razor-sharp spatial boundary (`10/10` at `x ≤ -0.017 m` vs. `0/8` at `x ≥ -0.012 m`). It follows [E006: optimizing the inherited library under 600 steps](E006-optimizing-the-inherited-library.md), where inheriting E005's `work/` repo under LeHome's 600-step cap yielded **0/8** folds with `gpt-6.2-sol` (Job 12), while a paired **Claude Fable 5.2** run (Job 13, medium reasoning, $4.04 total) diagnosed the physical root causes and folded **6 of 8 starts—6 of 6 consecutively once fixed—100% autonomously in 179–299 steps** (median 179 steps, matching organizer demonstration speed). It follows [E005: a library that works across starts](E005-a-library-across-starts.md), where the agent folded all 8 of 8 distinct shorts starts in one session (13 of 14 episodes, $4.12 total) under a 1,500-step budget. It follows [E004b: the saved files on a different start](E004b-saved-files-new-start.md), where the agent did not fold from a moved garment. It follows [E004a: starting from the files of the session that folded](E004a-starting-from-the-fold.md), where a fresh session repeated the fold in one episode. It follows [E004: a grasp hint](E004-grasp-hint.md), where the agent folded the shorts for the first time. That follows [E003b: why the agent's pinch fails](E003b-why-the-pinch-fails.md), which follows [E003a: replaying demonstrations](E003a-replaying-demonstrations.md), which follows [E003: a simpler garment](E003-shorts.md). Before it came [E002a: starting from saved files](E002a-starting-from-saved-files.md), which follows [E002: practice with resets and grasp feedback](E002-practice-with-resets-and-grasp-feedback.md). The design decisions and the first run are in [E001: rho-agent folding a garment in LeHome](E001-rho-agent-on-lehome.md).
+`fold-by-code` pairs a coding agent ([rho-agent](https://github.com/smith-nathanh/rho-agent)) with the [LeHome Challenge](https://github.com/lehome-official/lehome-challenge) simulator (NVIDIA Isaac Sim 5.1, two 6-DOF SO-101 arms, an overhead RGB+depth camera, and two wrist RGB cameras). Rather than outputting raw actions token-by-token or training a VLA on demonstrations, the agent interacts with the simulator through a lightweight Python client (`foldkit`), inspects camera frames, writes geometry- and depth-driven folding code into a persistent Git-backed `work/` library, and hands that library forward across sessions for zero-shot evaluation.
 
-## Local checkpoint
+<p align="center">
+  <img src="media/autonomous-fold-179steps.gif" alt="Autonomous 179-step shorts fold by evolved work.fold library" width="480" />
+</p>
 
-The first controller is a Python client that rho-agent can call from successive terminal commands, as in EFE E011. Ilia’s released specialist is the policy baseline. His fork supplies the simulator interface for both experiments. The checked simulator revision is `5ea947ed83abf414180f4c503dbb31b9d6aa39f8` in solution revision `ca73828d82b61ad6cf60a0069f67892359a902d7`. [Remote control loop](https://github.com/IliaLarchenko/lehome-challenge/blob/5ea947ed83abf414180f4c503dbb31b9d6aa39f8/scripts/utils/remote_loop.py)
+| Start (step 0) | Mid-carry (step 110) | Folded (step 175) |
+|---|---|---|
+| ![Start](media/fold-start.png) | ![Mid-carry](media/fold-mid.png) | ![Folded](media/fold-end.png) |
 
-| Component | What it does |
-|---|---|
-| LeHome remote policy | Posts a reset, then sends camera pixels and joint state and waits for an action at every step. LeHome applies the targets and checks the garment. |
-| Local bridge | Pauses for the actor, serves the three cameras and joint state, and returns one queued 12-angle target to each simulator request. A LeHome success ends even a partially executed chunk. |
-| rho-agent | Runs Python from a fresh working directory, inspects PNGs, submits targets, and chooses what to save during practice. |
+## Current answer
 
-Run the CPU suite from this directory with `uv run --locked python -m unittest discover -s tests -v`. It exercises real localhost HTTP with synthetic observations, a success midway through a chunk, stale and malformed commands, the budget and a timeout. An additional check uses the pinned fork's actual RemotePolicy serializer and HTTP implementation. Given a checkout and NumPy, run `uv run --with numpy python -m tests.upstream_contract /path/to/lehome-challenge`. Neither test requires Isaac.
+- **Iterative code evolution works on deformable cloth:** Starting from a 1,109-step library built across 8 shorts starts ([E005](experiments/E005-a-library-across-starts.md)), a single `claude-fable-5-2` refinement session ([E006, Job 13](experiments/E006-optimizing-the-inherited-library.md), \$4.04 total) diagnosed three physical failure modes—mirrored wrist roll, slack-limited carry arc height, and one-arm retry—and produced a standalone `python -m work.fold` library that folded **6/6 consecutive starts 100% autonomously in 179–299 steps** (median 179 steps, matching organizer demonstration speed).
+- **Zero-shot code generalization works inside the practiced workspace—and fails sharply outside it:** Running Job 13's frozen `work.fold` completely zero-shot (**\$0.00 LLM spend**, 600-step budget, 1 episode/start) on 10 held-out shorts starts ([E006a](experiments/E006a-zero-shot-held-out-shorts.md)) folded **4/10** in 179 steps each—specifically **10/10 (100%)** across practice + held-out starts with `x ≤ -0.017 m` and **0/8 (0%)** at `x ≥ -0.012 m`, exposing the negative-`x` skew of the initial practice starts.
+- **Next ([E007](experiments/E007-autoresearch-all-garments.md)):** Clean-slate multi-round autoresearch starting from an empty `work/` across all four LeHome garment categories (`pant_short`, `pant_long`, `top_short`, `top_long`) and full-workspace random poses, using LeHome's in-place garment switching (`env.switch_garment()`), a strict 48-garment Train/Dev/Test split (`splits/`), and a \$0-LLM zero-shot Dev verifier with keep/discard selection.
 
-### One agent episode after GPU approval
+## Experiments
 
-Use three terminals on the prepared host. Start the bridge in the project directory first. These examples pick a seen long top and seed 0 for plumbing checks. Use a fresh log name for each attempt.
+See [experiments/README.md](experiments/README.md) for the full index.
 
-```bash
-uv run --locked python -m laundry_robot.bridge --garment Top_Long_Seen_0 --seed 0 --budget 600 --log "$HOME/laundry-evaluator/smoke-001.jsonl"
+| ID | Summary | Outcome |
+|---|---|---|
+| [E001](experiments/E001-rho-agent-on-lehome.md) – [E003b](experiments/E003b-why-the-pinch-fails.md) | Bridge & kinematics setup, demo replay, and diagnosing why top-down pinches miss flat cloth | Identified table-edge scoop grasp geometry |
+| [E004](experiments/E004-grasp-hint.md) – [E004b](experiments/E004b-saved-files-new-start.md) | Edge-scoop hint in `TASK.md` + inheriting saved files | First autonomous fold; hardcoded coordinates failed on shifted poses |
+| [E005](experiments/E005-a-library-across-starts.md) | Multi-start practice, Git-backed `work/`, and post-session consolidator (`gpt-6.2-sol`, 1,500-step cap) | **8/8 distinct starts folded** (13/14 episodes, median 1,109 steps, \$4.12) |
+| [E006](experiments/E006-optimizing-the-inherited-library.md) | Inheriting E005's `work/` under LeHome's 600-step cap (`gpt-6.2-sol` vs `claude-fable-5-2`) | Sol: **0/8** (\$3.23) · **Fable 5.2: 6/8 (6/6 consecutive once fixed)**, 179–299 steps (\$4.04) |
+| [E006a](experiments/E006a-zero-shot-held-out-shorts.md) | Zero-shot eval of frozen Job 13 `work.fold` on 10 held-out shorts starts | **4/10 folded** (\$0.00 LLM, 179 steps); `10/10` for `x ≤ -0.017 m`, `0/8` for `x ≥ -0.012 m` |
+| [E007](experiments/E007-autoresearch-all-garments.md) | Clean-slate multi-garment autoresearch across all 4 categories + sealed 200-trial Test Set | Implemented & unit-tested; ready to run |
+
+## Repository layout
+
+```text
+fold-by-code/
+├── README.md        # overview, results, quick start, related work
+├── TASK.md          # the agent's task brief and foldkit API reference
+├── foldkit/         # Python control client, HTTP bridge, kinematics, scene, eval suite, autoresearch
+├── experiments/     # E001..E007 experiment logs and index
+├── splits/          # frozen disjoint Train (20), Dev (8 / 32 trials), Test (20 / 200 trials) manifests
+├── starts/          # fixed pose sets used in E005 / E006 / E006a
+├── scripts/         # SkyPilot submission, simulator observer, practice runner, autoresearch driver
+├── sky/             # SkyPilot GCP L4 job specs
+├── tests/           # CPU unit tests (34 tests, no Isaac required)
+├── notes/           # engineering notes
+└── media/           # stills and GIF of autonomous 179-step fold
 ```
 
-In the second terminal run `bash scripts/run-agent-sim.sh "$HOME/laundry-evaluator/smoke-001.jsonl.sim-url"` from this directory. This invokes the upstream challenge interpreter with cameras enabled. The upstream replay uses the CPU tensor device alongside the Isaac renderer. It still requires a simulator-capable host. The launcher reads the garment, class, seed and action budget from the bridge before Isaac starts. The provisional default of 600 actions matches the released evaluation script. The launcher reserves one extra observation so the bridge can log diagnostics after the final allowed action.
+## Quick start
 
-For the first simulator check, use the third terminal to observe, save a camera PNG, submit one current-pose target, and inspect the returned frame and joint state. For this smoke only, use a one-step chunk with a budget of at least two so the next frame is available. Then start a fresh episode for the actor. The bridge serves one episode per invocation and stays up to report its terminal result until interrupted.
-
-```bash
-mkdir -p results
-bash scripts/prepare-actor.sh results/practice-001
-cd results/practice-001
-uv sync --locked
-rho-agent main "Read TASK.md and fold the garment. This is a practice trial."
-```
-
-For later trials, pass a previous trial’s `work/` directory as the second argument to `prepare-actor.sh`. Omit it for a fresh start. For held-out evaluation, use a fresh rho-agent session and a copy of the same frozen practice files for each garment. The workspace must be able to reach the simulator bridge on localhost. Only the simulator receives a private per-run URL. For a reported trial, run the actor in a separate user or container with access only to its workspace and the actor endpoint. Keep the evaluator logs, private URL file and simulator process inaccessible to the actor.
-
-The JSONL records garment, seed, submitted chunks, elapsed time, targets issued, and termination reason. Only LeHome's success callback marks success. Treat a timeout, incomplete log or disconnected simulator as an infrastructure outcome when reviewing trials. Record the rho-agent transcript separately for model calls and cost. A camera PNG represents the latest render on that sensor's cadence. Confirm wrist refresh timing in Isaac before treating a post-gripper frame as evidence of pickup.
-
-## First GCP run
-
-This is a prepared, unexecuted SkyPilot task. Work from the project root on the Mac. The existing SkyPilot GCP identity and quota will be used when you choose to launch. The template requests one G2 L4 with 16 vCPUs and 600 GB of disk. Use an Ubuntu GPU image with a working NVIDIA driver and Vulkan stack compatible with Isaac Sim 5.1. Confirm the resolved SkyPilot image and driver before a long run. The upstream setup installs system packages with sudo on the VM. An L4 sharing memory between the renderer and policy is an unverified cost-saving configuration. The upstream author used RTX PRO 6000 GPUs for most rollouts. If the single worker exhausts VRAM, try GCP G4 (the full-GPU instance is g4-standard-48) after checking SkyPilot catalog support and quota. An H100 suits later policy training. Isaac Sim 5.1 requires RT cores for rendering.
-
-When ready, preview the resource request and then optionally launch:
+### 1. Run the CPU test suite locally (no GPU / Isaac required)
 
 ```bash
-sky launch --dryrun -c laundry-sim sky/lehome-smoke.yaml
-sky launch -c laundry-sim -i 10 sky/lehome-smoke.yaml
+uv run --locked python -m unittest discover -s tests -v
 ```
 
-The idle timeout requests autostop. A stopped VM retains disk charges. Before tearing down the cluster, copy the results and revision records. The clone and checkpoint stay on the VM across stops. Local workdir sync contains only this project's small files. Weights, upstream source, and training datasets are absent from the starter project.
+This exercises the HTTP bridge, in-place multi-garment practice pool & category switching, analytical SO-101 IK & `cartesian_path` interpolation, `eval_suite` sanitization, autoresearch keep/discard logic, and split disjointness across all 48 garments.
+
+### 2. Run a cloud practice session or zero-shot evaluation (SkyPilot + GCP L4)
+
+`scripts/submit-practice.py` stages committed code (`git archive HEAD`), installs [rho-agent](https://github.com/smith-nathanh/rho-agent) on the VM from its pinned GitHub commit (`4640915`), and syncs results back locally into `results/` (gitignored).
+
+Supply your API key (`ANTHROPIC_API_KEY` for `claude-*` or `OPENAI_API_KEY` for `gpt-*`) via environment variable, a local `.env`, or `--env-file`:
 
 ```bash
-mkdir -p results
-rsync -av laundry-sim:laundry-work/lehome_solution/outputs/eval_videos/ results/
-rsync -av 'laundry-sim:laundry-work/*revision*.txt' results/
+# Multi-garment clean-slate practice session (agent switches freely across splits/train.json)
+python scripts/submit-practice.py \
+  --train-split splits/train.json \
+  --episodes 32 --budget 600 \
+  --model claude-fable-5-2 --reasoning-effort medium \
+  --max-cost 15 --env-file /path/to/.env
+
+# Zero-shot evaluation of a frozen work/ library on the 32-trial Dev suite ($0 LLM)
+python scripts/submit-practice.py \
+  --prior-work results/<run>/work \
+  --eval-suite splits/dev.json \
+  --eval-module work.fold \
+  --budget 600
+
+# Multi-round clean-slate autoresearch loop (up to 4 rounds, $40 total cap)
+python scripts/autoresearch.py \
+  --run-dir results/e007-fable \
+  --train-split splits/train.json \
+  --dev-split splits/dev.json \
+  --model claude-fable-5-2 \
+  --max-rounds 4 --max-total-cost 40 \
+  --env-file /path/to/.env
 ```
 
-Read the summary, then inspect a success and any failure on video. One episode per available held-out long-sleeved top is a smoke test. It cannot estimate the official all-garment success rate. The upstream runner chooses the public unseen set by default. The setup records the upstream Git commit, submodule commits and HF checkpoint revision on first setup. Preserve these with the videos before comparing experiments. Code and assets must be fetched from the VM on first use. Simulator assets come from the current upstream asset release. Pin that release before publishing a benchmark.
+The simulator uses the pinned LeHome fork revision `5ea947ed83abf414180f4c503dbb31b9d6aa39f8` inside [IliaLarchenko/lehome_solution](https://github.com/IliaLarchenko/lehome_solution) (`ca73828d82b61ad6cf60a0069f67892359a902d7`).
 
-[Training data and experiment design](DATA.md) · [Larchenko solution breakdown](references/ilia-larchenko-lehome.md) · [Robotics benchmarks](references/robotics-benchmarks.md)
+## Related work
 
-[Upstream setup and evaluation](https://github.com/IliaLarchenko/lehome_solution) · [Isaac Sim requirements](https://docs.isaacsim.omniverse.nvidia.com/5.1.0/installation/requirements.html) · [GCP machine specifications](https://docs.cloud.google.com/compute/docs/accelerator-optimized-machines) · [SkyPilot task reference](https://docs.skypilot.ai/en/latest/reference/yaml-spec.html)
-
-### Scripted motion check on GCP
-
-The dedicated SkyPilot task is `sky/lehome-motion.yaml`. It skips the specialist checkpoint download and runs one 12-step, seed-0 episode with a seen shirt. It holds the initial pose, then offsets the left wrist roll by 0.12 radians. Each observation and its next command are saved alongside three PNGs under `~/laundry-work/results/motion-*` on the VM. Inspect the signed wrist response and camera sequence. Episode completion alone tests the connection. Pixel changes can help identify visible lag but do not establish sensor exposure timestamps. After approval, launch from this project with `sky launch -c laundry-motion -i 10 sky/lehome-motion.yaml`, then retrieve the output before cluster teardown.
+- **LeHome Challenge & BC+RL baseline:** [LeHome Challenge](https://github.com/lehome-official/lehome-challenge) and Ilia Larchenko's winning specialist policy ([write-up](https://ilialarchenko.com/projects/lehome2026/#results), [code](https://github.com/IliaLarchenko/lehome_solution), [checkpoint](https://huggingface.co/IliaLarchenko/lehome_sim): 79.63% overall — 93.5% shorts, 80.5% long pants, 74.5% long-sleeved tops, 70.0% short-sleeved tops).
+- **Coding agents as robot controllers:** [Embodied First Exam (EFE)](https://github.com/mll-lab-nu/embodied-first-exam) and [Robocurve's Codex vs. Inspect Robots comparison](https://robocurve.org/blog/codex-vs-inspect-robots/), which motivated giving a terminal coding agent a clean Python robot client rather than single-action tool calls.
+- **Iterative code-as-policy & agentic skill synthesis:** Related research exploring LLMs writing, debugging, and evolving executable robot control code across trials includes ASPIRE, SEAR, HexaShell, and Apple's AMP.

@@ -8,4 +8,4 @@ setup: |
   LAUNDRY_SIM_ONLY=1 bash scripts/prepare-lehome.sh
 run: |
   export PATH="$HOME/.local/bin:$PATH"
-  uv run --locked python -m laundry_robot.motion_check "$HOME/laundry-work/results/motion-$(date -u +%Y%m%dT%H%M%SZ)"
+  uv run --locked python -m foldkit.motion_check "$HOME/laundry-work/results/motion-$(date -u +%Y%m%dT%H%M%SZ)"

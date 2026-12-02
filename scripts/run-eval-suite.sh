@@ -27,7 +27,7 @@ cleanup() {
   sudo chown -R "$(id -u):$(id -g)" "$out" 2>/dev/null || true
 }
 trap cleanup EXIT
-uv run --locked python -m laundry_robot.eval_suite \
+uv run --locked python -m foldkit.eval_suite \
   --suite eval-suite.json \
   --module "${LAUNDRY_EVAL_MODULE:?missing LAUNDRY_EVAL_MODULE}" \
   --workspace "$actor_dir/workspace" \

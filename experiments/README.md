@@ -1,0 +1,19 @@
+# Experiments
+
+Chronological record of experiments building and evaluating coding-agent garment folding on the [LeHome Challenge](https://github.com/lehome-official/lehome-challenge) simulator (Isaac Sim 5.1, two SO-101 arms, overhead RGB+depth, two wrist RGB cameras).
+
+| ID | Experiment | Model / Mode | Key Result |
+|---|---|---|---|
+| [E001](E001-rho-agent-on-lehome.md) | First end-to-end trial on `Top_Long_Seen_0` | `gpt-6.2-sol` | End-to-end Isaac bridge verified; 0 folds (position-only IK, no resets) |
+| [E002](E002-practice-with-resets-and-grasp-feedback.md) | Resets, wrist cameras, orientation IK & `cartesian_path` | `gpt-6.2-sol` | Saved reusable perception/IK helpers; 0 folds on long-sleeved top |
+| [E002a](E002a-starting-from-saved-files.md) | Inheriting E002's saved files on `Top_Long_Seen_0` | `gpt-6.2-sol` | Faster setup from inherited `work/`, still blocked on flat-cloth pinch |
+| [E003](E003-shorts.md) | Simpler single-fold garment (`Pant_Short_Seen_0`) | `gpt-6.2-sol` | Confirmed shorts asset; top-down pinch still slid off flat cloth |
+| [E003a](E003a-replaying-demonstrations.md) | Replaying official LeHome shorts demonstrations | Replay (no LLM) | Confirmed demonstrations fold cleanly in ~180–260 steps |
+| [E003b](E003b-why-the-pinch-fails.md) | Diagnosing flat-cloth grasping from demos | Diagnostic | Identified table-edge scoop geometry (one jaw under edge before closing) |
+| [E004](E004-grasp-hint.md) | Adding one-sentence edge-scoop hint to `TASK.md` | `gpt-6.2-sol` | **First autonomous fold** of `Pant_Short_Seen_0` |
+| [E004a](E004a-starting-from-the-fold.md) | Inheriting E004's files on the same start | `gpt-6.2-sol` | Repeated the fold on episode 1 |
+| [E004b](E004b-saved-files-new-start.md) | Inheriting E004's files on a moved start (demo 3) | `gpt-6.2-sol` | 0 folds — hardcoded coordinates did not transfer to shifted pose |
+| [E005](E005-a-library-across-starts.md) | Multi-start practice + Git-backed `work/` + consolidator | `gpt-6.2-sol` (1,500-step cap) | **8/8 distinct starts folded** (13/14 episodes, median 1,109 steps, \$4.12) |
+| [E006](E006-optimizing-the-inherited-library.md) | Optimizing E005's `work/` under LeHome's 600-step cap | `gpt-6.2-sol` vs `claude-fable-5-2` | Sol: **0/8** (\$3.23). **Fable 5.2: 6/8 (6/6 consecutive once fixed)**, 100% autonomous in **179–299 steps** (median 179, \$4.04) |
+| [E006a](E006a-zero-shot-held-out-shorts.md) | Zero-shot eval of frozen Job 13 `work.fold` on held-out starts | Zero-shot code (\$0.00 LLM) | **4/10 folded** (3/9 virgin) in 179 steps; sharp spatial boundary (`10/10` at `x ≤ -0.017 m` vs `0/8` at `x ≥ -0.012 m`) |
+| [E007](E007-autoresearch-all-garments.md) | Clean-slate multi-garment autoresearch across all 4 categories | `claude-fable-5-2` + zero-shot Dev verifier | Designed, implemented, and tested (34/34 unit tests; frozen 48-garment Train/Dev/Test splits) |

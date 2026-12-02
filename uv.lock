@@ -7,7 +7,7 @@ resolution-markers = [
 ]
 
 [[package]]
-name = "laundry-bot"
+name = "fold-by-code"
 version = "0.1.0"
 source = { virtual = "." }
 dependencies = [

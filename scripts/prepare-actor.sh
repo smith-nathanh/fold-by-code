@@ -12,9 +12,9 @@ if [[ $# -eq 2 && ! -d $2 ]]; then
   exit 1
 fi
 mkdir "$dest"
-mkdir "$dest/laundry_robot" "$dest/work" "$dest/scratch"
+mkdir "$dest/foldkit" "$dest/work" "$dest/scratch"
 cp "$root"/{TASK.md,pyproject.toml,uv.lock,.python-version} "$dest/"
-cp "$root"/laundry_robot/{__init__.py,client.py,kinematics.py,png.py,scene.py,so101_chain.json} "$dest/laundry_robot/"
+cp "$root"/foldkit/{__init__.py,client.py,kinematics.py,png.py,scene.py,so101_chain.json} "$dest/foldkit/"
 if [[ $# -eq 2 ]]; then
   cp -R "$2/." "$dest/work/"
 fi

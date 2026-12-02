@@ -1,5 +1,6 @@
 """Submit one gated lift + practice job using SkyPilot, then fetch its results."""
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 import argparse
 import json
@@ -12,10 +13,34 @@ import sky
 from dotenv import dotenv_values
 
 CLUSTER = "laundry-practice"
+RHO_AGENT_REPO = "https://github.com/smith-nathanh/rho-agent.git"
+RHO_AGENT_COMMIT = "4640915e37d371247dd8b153d61653c30dfba604"
+RHO_AGENT_SPEC = f"rho-agent[anthropic] @ git+{RHO_AGENT_REPO}@{RHO_AGENT_COMMIT}"
 
 
 def archive(repo, dest, args):
     subprocess.run(["git", "-C", str(repo), "archive", "-o", str(dest), *args], check=True)
+
+
+def _load_api_key(key_name: str, env_file: Path | None, repo: Path) -> str:
+    if env_file is not None:
+        if not env_file.is_file():
+            raise RuntimeError(f"--env-file not found: {env_file}")
+        val = dotenv_values(env_file, interpolate=False).get(key_name)
+        if not val:
+            raise RuntimeError(f"{key_name} missing in {env_file}")
+        return val
+    if os.environ.get(key_name):
+        return os.environ[key_name]
+    for candidate in (repo / ".env", Path.home() / "proj/rho-agent/.env"):
+        if candidate.is_file():
+            val = dotenv_values(candidate, interpolate=False).get(key_name)
+            if val:
+                return val
+    raise RuntimeError(
+        f"{key_name} not found in environment, {repo / '.env'}, or ~/proj/rho-agent/.env "
+        "(pass --env-file PATH or export the variable)"
+    )
 
 
 def main():
@@ -58,6 +83,11 @@ def main():
     parser.add_argument("--reasoning-effort", default="medium", choices=["low", "medium", "high"])
     parser.add_argument("--no-consolidate", action="store_true",
                         help="skip the post-episode work/ consolidation turn")
+    parser.add_argument("--env-file", type=Path, default=None,
+                        help="path to .env holding OPENAI_API_KEY / ANTHROPIC_API_KEY "
+                             "(defaults to env var, repo .env, then ~/proj/rho-agent/.env)")
+    parser.add_argument("--rho-repo", type=Path, default=None,
+                        help="optional local rho-agent git checkout to archive instead of installing from GitHub")
     parser.add_argument("--max-cost", type=float, default=8, help="model spend cap in USD")
     args = parser.parse_args()
     poses = [args.start_pose] if args.start_pose else []
@@ -100,13 +130,10 @@ def main():
             args.kind = first_kind
             args.garment = garments_map[first_kind][0]
     repo = Path(__file__).resolve().parents[1]
-    rho = Path.home() / "proj/rho-agent"
     key = ""
     if not (args.debug_session or args.replay_demos or args.eval_module or args.eval_suite):
         key_name = "ANTHROPIC_API_KEY" if args.model.startswith("claude-") else "OPENAI_API_KEY"
-        key = dotenv_values(rho / ".env", interpolate=False).get(key_name)
-        if not key:
-            raise RuntimeError(f"{key_name} missing in {rho / '.env'}")
+        key = _load_api_key(key_name, args.env_file, repo)
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp) / "stage"
         stage.mkdir()
@@ -114,9 +141,10 @@ def main():
         archive(repo, bundle, ["HEAD"])
         with tarfile.open(bundle) as tar:
             tar.extractall(stage, filter="data")
-        archive(rho, stage / "rho-source.tar", [
-            "--prefix=rho-src/", "4640915e37d371247dd8b153d61653c30dfba604",
-            "rho_agent", "pyproject.toml", "README.md", "LICENSE"])
+        if args.rho_repo is not None:
+            archive(args.rho_repo, stage / "rho-source.tar", [
+                "--prefix=rho-src/", RHO_AGENT_COMMIT,
+                "rho_agent", "pyproject.toml", "README.md", "LICENSE"])
         # The VM keeps files from earlier jobs, so every job states its mode here
         # and the job script ignores staged files the mode does not name.
         mode = "practice"
@@ -163,6 +191,7 @@ def main():
                           "LAUNDRY_SEED_BASE": str(args.seed_base),
                           "LAUNDRY_EVAL_AGENT": "1" if args.eval_agent else "0",
                           "LAUNDRY_EVAL_TIMEOUT": eval_timeout,
+                          "LAUNDRY_RHO_SPEC": "" if args.rho_repo is not None else RHO_AGENT_SPEC,
                           "LAUNDRY_MAX_COST": repr(args.max_cost)})
         if key:
             task.update_secrets({"RHO_AGENT_API_KEY": key})

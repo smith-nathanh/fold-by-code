@@ -4,7 +4,7 @@ Three sessions on a long-sleeved top ([E001](E001-rho-agent-on-lehome.md), [E002
 
 Can this setup fold anything? Shorts need one fold where the top needs three.
 
-Everything else is as in E002: the same client, brief, model and limits, and no inherited files. Wait for Nathan's go-ahead before launching cloud jobs.
+Everything else is as in E002: the same client, brief, model and limits, and no inherited files.
 
 | | |
 |---|---|

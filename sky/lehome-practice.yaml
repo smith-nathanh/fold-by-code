@@ -44,6 +44,7 @@ envs:
   LAUNDRY_SEED_BASE: "100"
   LAUNDRY_EVAL_AGENT: "0"
   LAUNDRY_EVAL_TIMEOUT: "240m"
+  LAUNDRY_RHO_SPEC: "rho-agent[anthropic] @ git+https://github.com/smith-nathanh/rho-agent.git@4640915e37d371247dd8b153d61653c30dfba604"
   LAUNDRY_MAX_COST: "8"
 setup: |
   env -u RHO_AGENT_API_KEY LAUNDRY_SIM_ONLY=1 bash scripts/prepare-lehome.sh
@@ -67,7 +68,7 @@ run: |
   # so it runs alone, without the planner check or the practice session.
   if [ "$mode" = replay ]; then
     out="$HOME/laundry-work/results/replay-$(date -u +%Y%m%dT%H%M%SZ)"
-    if ! env -u RHO_AGENT_API_KEY timeout 60m uv run --locked python -m laundry_robot.demo_replay demo-replay.json "$out"; then
+    if ! env -u RHO_AGENT_API_KEY timeout 60m uv run --locked python -m foldkit.demo_replay demo-replay.json "$out"; then
       tail -45 "$out/sim.log" | sed -E 's@/sim/[A-Za-z0-9_-]+@/sim/REDACTED@g'
       exit 1
     fi
@@ -78,7 +79,7 @@ run: |
     exit 0
   fi
   out="$HOME/laundry-work/results/lift-$(date -u +%Y%m%dT%H%M%SZ)"
-  if ! env -u RHO_AGENT_API_KEY timeout 18m uv run --locked python -m laundry_robot.motion_check --lift --garment "$LAUNDRY_GARMENT" --kind "$LAUNDRY_KIND" "$out"; then
+  if ! env -u RHO_AGENT_API_KEY timeout 18m uv run --locked python -m foldkit.motion_check --lift --garment "$LAUNDRY_GARMENT" --kind "$LAUNDRY_KIND" "$out"; then
     tail -45 "$out/sim.log" | sed -E 's@/sim/[A-Za-z0-9_-]+@/sim/REDACTED@g'
     exit 1
   fi

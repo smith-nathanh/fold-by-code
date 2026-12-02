@@ -2,9 +2,9 @@
 
 Can rho-agent, working as a coding agent in a terminal, fold a garment in the LeHome simulator? A second question follows: do files the agent saves during practice help a fresh session fold an unfamiliar garment?
 
-Commands are in the [README](README.md). Wait for Nathan's go-ahead before launching cloud jobs.
+Commands are in the [README](../README.md).
 
-This experiment ran once, at commit `9c9d7c1`, and is closed. Its follow-up is [E002](E002-practice-with-resets-and-grasp-feedback.md), which changes the client and the agent's instructions; [TASK.md](TASK.md) now describes E002's version.
+This experiment ran once, at commit `9c9d7c1`, and is closed. Its follow-up is [E002](E002-practice-with-resets-and-grasp-feedback.md), which changes the client and the agent's instructions; [TASK.md](../TASK.md) now describes E002's version.
 
 | | |
 |---|---|
@@ -137,13 +137,13 @@ To address before the next trial:
 
 ## Comparing against the reference
 
-Use Ilia's published numbers first. His evaluation mixed seen and unseen garments, so 74.5% is a reference for the class and the splits differ. Run his released checkpoint only for a head-to-head on our garments. [Results](https://ilialarchenko.com/projects/lehome2026/#results) · [Notes](references/ilia-larchenko-lehome.md) · [Checkpoint](https://huggingface.co/IliaLarchenko/lehome_sim)
+Use Ilia's published numbers first. His evaluation mixed seen and unseen garments, so 74.5% is a reference for the class and the splits differ. Run his released checkpoint only for a head-to-head on our garments. [Results](https://ilialarchenko.com/projects/lehome2026/#results) · [Repo](https://github.com/IliaLarchenko/lehome_solution) · [Checkpoint](https://huggingface.co/IliaLarchenko/lehome_sim)
 
 For a claim of matching the policy, evaluate both controllers on the same garments, initial states, action budget and success criterion. Report successes out of attempts with uncertainty, and count infrastructure failures separately.
 
 ## The carry-forward experiment
 
-Let rho-agent save what it finds useful across practice trials. Freeze those files, then compare fresh sessions with and without them on identical held-out starts. [Research idea](laundry-agent-ideas.md)
+Let rho-agent save what it finds useful across practice trials. Freeze those files, then compare fresh sessions with and without them on identical held-out starts.
 
 - Pair garment, initial pose, action budget and scorer across conditions.
 - Keep the model, prompts, client and limits fixed.

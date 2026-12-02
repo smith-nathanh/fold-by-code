@@ -7,8 +7,6 @@
 
 **E007** scales this into a Karpathy-style **multi-round autoresearch loop** across all four LeHome garment categories (`pant_short`, `pant_long`, `top_short`, `top_long`) and full-workspace random poses. Each round lets a coding agent inherit the current champion `work/` repo, practice interactively, and propose a candidate library; a **$0.00-LLM zero-shot Dev verifier** scores the candidate across all four categories and keeps or reverts it. Once Dev performance plateaus, the frozen champion is evaluated **once** on a strictly sealed **20-garment (200-trial) Test Set**—both **zero-shot code-only** and **code + test-time agent fallback**—paired head-to-head against Ilia Larchenko's released `lehome_sim` policy (`79.63%` competition reference).
 
-Wait for Nathan's go-ahead before launching cloud jobs.
-
 | | |
 |---|---|
 | Status | Harness, autoresearch code (items 1–5), and frozen `splits/{train,dev,test}.json` (all 48 public garments verified via `lehome/asset_challenge` on Hugging Face) complete and unit-tested (`29/29` tests passing). Ready for Round 0 Dev baseline + pilot rounds |
@@ -103,7 +101,7 @@ Report overall and per-category success rates (with uncertainty clustered by gar
 1. **`scripts/sim-observer.py` — Reproducible per-episode seeded poses:**
    - Currently rewinds `env.garment_rng` to episode 0's RNG state on every `/next_task`, so without explicit `initial_pose` every episode repeats seed 0's pose.
    - Change: when `/next_task` specifies a `seed` (and no `initial_pose`), reseed `env.garment_rng` deterministically from `(garment_name, seed)`. This gives full-workspace LeHome poses across all 4 categories while keeping `same_start=True` exact!
-2. **`laundry_robot/bridge.py` — Task-manifest support (`--tasks`):**
+2. **`foldkit/bridge.py` — Task-manifest support (`--tasks`):**
    - Extend `Session` to accept a list of task dicts (`[{"garment", "kind", "seed", "pose"?}, ...]`) in addition to the existing single-garment `--garment/--kind/--pose` flags (100% backwards-compatible).
    - Expose `garment_name`/`garment_type` only on the simulator's `/next_task` (never to the actor!), keeping garment category hidden from `work.fold` and the agent.
 3. **`scripts/run-eval-work.sh` & `scripts/submit-practice.py` — Multi-garment zero-shot suite (`--eval-suite`):**

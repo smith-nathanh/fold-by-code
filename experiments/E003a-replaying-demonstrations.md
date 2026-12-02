@@ -4,8 +4,6 @@ Four agent sessions on two garments failed at the same point: no grasp held thro
 
 Does our setup grasp cloth the way the recording setup did?
 
-Wait for Nathan's go-ahead before launching cloud jobs.
-
 | | |
 |---|---|
 | Status | Ran on 2026-11-29. 24 of 25 demonstrations folded. Our setup grasps cloth. See [Result](#result) |
