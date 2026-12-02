@@ -14,8 +14,9 @@ Wait for Nathan's go-ahead before launching cloud jobs.
 | Status | Harness, autoresearch code (items 1–5), and frozen `splits/{train,dev,test}.json` (all 48 public garments verified via `lehome/asset_challenge` on Hugging Face) complete and unit-tested (`29/29` tests passing). Ready for Round 0 Dev baseline + pilot rounds |
 | Researcher | `claude-fable-5-2` (medium reasoning; optional paired `gpt-6.2-astra` branches), via `rho-agent` (`4640915`) |
 | Verifier | Zero-shot `python -m work.fold` via `--eval-module` (**$0.00 LLM spend**, 600-step budget, 1 episode/trial, unannounced garment type) |
-| Starting champion | E006 Job 13 `work/` (`eeb2d6d`, 14 Git commits, 8 fixtures, 10 offline tests) |
-| Target bar | Dev fold rate ≥80% overall and ≥62.5% (5/8) in every category within 600 steps, or plateau over 3 rounds |
+| Starting champion | **Empty `work/` (from scratch)** — clean-slate multi-garment experiment with no code carried forward from E005/E006 |
+| Practice round | Agent-driven across all 4 categories in `splits/train.json` via in-place `r.reset(category=...)` (~5s swap), **32 episodes × 600 steps** (max 3 retries on `same_start=True`), \$15 emergency fuse (\$13 actor + \$2 reserved consolidator) |
+| Target bar | Dev fold rate ≥80% overall (26/32) and ≥62.5% (5/8) in every category within 600 steps, or 2 consecutive non-improving rounds, max 4 rounds, or \$40 total cap |
 
 ## Train / Dev / Test split (strictly airtight)
 

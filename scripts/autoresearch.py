@@ -32,7 +32,7 @@ from laundry_robot.autoresearch import (
     pick_next_target,
     should_keep,
 )
-from laundry_robot.eval_suite import render_dev_report
+from laundry_robot.eval_suite import CATEGORIES, load_suite, render_dev_report, summarize_suite
 
 
 def _run_submit(sky_python: Path, args: list[str], dry_run: bool) -> Path | None:
@@ -88,8 +88,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--run-dir", type=Path, required=True,
                         help="directory holding champion/, results.tsv, and state")
-    parser.add_argument("--initial-work", type=Path, required=True,
-                        help="starting work/ repository (used if champion/ does not yet exist)")
+    parser.add_argument("--initial-work", type=Path, default=None,
+                        help="optional starting work/ repo; omit to start from scratch (empty work/)")
     parser.add_argument("--train-split", type=Path, required=True, help="path to splits/train.json")
     parser.add_argument("--dev-split", type=Path, required=True, help="path to splits/dev.json")
     parser.add_argument("--eval-module", default="work.fold")
@@ -142,27 +142,41 @@ def main():
         "completed_rounds": 0, "total_cost_usd": 0.0, "plateau": 0,
     }
 
-    if not champion_dir.exists():
+    if not champion_dir.exists() and args.initial_work is not None:
         if not args.initial_work.is_dir():
             parser.error(f"--initial-work is not a directory: {args.initial_work}")
         _copy_work(args.initial_work, champion_dir)
 
-    # Round 0: score the starting champion on the zero-shot Dev suite.
+    # Round 0: score the starting champion on the zero-shot Dev suite (or record
+    # a clean 0/N baseline immediately when starting from an empty work/).
     if not champion_summary_path.is_file():
-        print("=== Round 0: Zero-shot Dev baseline ===", flush=True)
-        res_dir = _run_submit(args.sky_python, [
-            "--prior-work", str(champion_dir),
-            "--eval-suite", str(args.dev_split),
-            "--eval-module", args.eval_module,
-            "--budget", str(args.budget),
-        ], args.dry_run)
-        if args.dry_run:
-            print("[dry-run] Stopping after printing Round 0 command.")
-            return
-        suite_dir = _latest_subdir(res_dir, "suite-")
-        champion_summary = json.loads((suite_dir / "suite-summary.json").read_text())
-        champion_summary_path.write_text(json.dumps(champion_summary, indent=2))
-        _record_row(tsv_path, 0, "baseline", "-", "-", champion_summary, 0.0, "BASELINE", "initial champion")
+        if champion_dir.exists():
+            print("=== Round 0: Zero-shot Dev baseline ===", flush=True)
+            res_dir = _run_submit(args.sky_python, [
+                "--prior-work", str(champion_dir),
+                "--eval-suite", str(args.dev_split),
+                "--eval-module", args.eval_module,
+                "--budget", str(args.budget),
+            ], args.dry_run)
+            if args.dry_run:
+                print("[dry-run] Stopping after printing Round 0 command.")
+                return
+            suite_dir = _latest_subdir(res_dir, "suite-")
+            champion_summary = json.loads((suite_dir / "suite-summary.json").read_text())
+            champion_summary_path.write_text(json.dumps(champion_summary, indent=2))
+            _record_row(tsv_path, 0, "baseline", "-", "-", champion_summary, 0.0, "BASELINE", "initial champion")
+        else:
+            suite_name, dev_tasks = load_suite(args.dev_split)
+            empty_eps = [
+                {"garment": t["garment"], "kind": t["kind"], "seed": t["seed"],
+                 "reason": "not_implemented", "steps": 0, "returncode": 0, "stdout": "", "stderr": ""}
+                for t in dev_tasks
+            ]
+            champion_summary = summarize_suite(empty_eps, args.eval_module, suite_name)
+            champion_summary_path.write_text(json.dumps(champion_summary, indent=2))
+            _record_row(tsv_path, 0, "baseline", "-", "-", champion_summary, 0.0, "BASELINE", "empty work/ (from scratch)")
+            print(f"=== Round 0: Starting from scratch (empty work/, baseline 0/{champion_summary['total']}) ===",
+                  flush=True)
     else:
         champion_summary = json.loads(champion_summary_path.read_text())
 
@@ -196,12 +210,13 @@ def main():
                 "--episodes", str(args.episodes),
                 "--max-attempts-per-start", str(args.max_attempts_per_start),
                 "--budget", str(args.budget),
-                "--prior-work", str(champion_dir),
                 "--dev-report", str(dev_report_path),
                 "--model", args.model,
                 "--reasoning-effort", args.reasoning_effort,
                 "--max-cost", f"{remaining_cap:.2f}",
             ]
+            if champion_dir.exists():
+                submit_args += ["--prior-work", str(champion_dir)]
         else:
             last_discarded = state.get("last_discarded_category")
             skip = {last_discarded} if last_discarded else None
@@ -221,12 +236,13 @@ def main():
                 "--episodes", str(args.episodes),
                 "--max-attempts-per-start", str(args.max_attempts_per_start),
                 "--budget", str(args.budget),
-                "--prior-work", str(champion_dir),
                 "--dev-report", str(dev_report_path),
                 "--model", args.model,
                 "--reasoning-effort", args.reasoning_effort,
                 "--max-cost", f"{remaining_cap:.2f}",
             ]
+            if champion_dir.exists():
+                submit_args += ["--prior-work", str(champion_dir)]
         practice_res = _run_submit(args.sky_python, submit_args, args.dry_run)
         if args.dry_run:
             print("[dry-run] Would next run zero-shot Dev verifier and KEEP/DISCARD.")
