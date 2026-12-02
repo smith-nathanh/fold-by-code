@@ -24,6 +24,8 @@ def main():
                         help="an earlier session's work/ folder to start the actor with")
     parser.add_argument("--replay-demos", type=Path,
                         help="replay this demonstrations file instead of running an agent")
+    parser.add_argument("--eval-module",
+                        help="run a frozen work/ Python module zero-shot across starts (no LLM; requires --prior-work)")
     parser.add_argument("--debug-session", action="store_true",
                         help="run the simulator with no agent, for an operator to drive over SSH")
     parser.add_argument("--garment", default="Top_Long_Seen_0", help="LeHome garment name")
@@ -55,12 +57,16 @@ def main():
         parser.error("every start is six numbers")
     if args.prior_work and not args.prior_work.is_dir():
         parser.error(f"{args.prior_work} is not a folder")
+    if args.eval_module and not args.prior_work:
+        parser.error("--eval-module requires --prior-work")
     repo = Path(__file__).resolve().parents[1]
     rho = Path.home() / "proj/rho-agent"
-    key_name = "ANTHROPIC_API_KEY" if args.model.startswith("claude-") else "OPENAI_API_KEY"
-    key = dotenv_values(rho / ".env", interpolate=False).get(key_name)
-    if not key:
-        raise RuntimeError(f"{key_name} missing in {rho / '.env'}")
+    key = ""
+    if not (args.debug_session or args.replay_demos or args.eval_module):
+        key_name = "ANTHROPIC_API_KEY" if args.model.startswith("claude-") else "OPENAI_API_KEY"
+        key = dotenv_values(rho / ".env", interpolate=False).get(key_name)
+        if not key:
+            raise RuntimeError(f"{key_name} missing in {rho / '.env'}")
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp) / "stage"
         stage.mkdir()
@@ -80,6 +86,8 @@ def main():
             with tarfile.open(stage / "prior-work.tar", "w") as tar:
                 tar.add(args.prior_work, arcname="prior-work")
             mode = "practice-prior-work"
+        if args.eval_module:
+            mode = "eval-work"
         if args.debug_session:
             mode = "debug"
         if args.replay_demos:
@@ -96,8 +104,10 @@ def main():
                           "LAUNDRY_MODEL": args.model,
                           "LAUNDRY_REASONING_EFFORT": args.reasoning_effort,
                           "LAUNDRY_CONSOLIDATE": "0" if args.no_consolidate else "1",
+                          "LAUNDRY_EVAL_MODULE": args.eval_module or "",
                           "LAUNDRY_MAX_COST": repr(args.max_cost)})
-        task.update_secrets({"RHO_AGENT_API_KEY": key})
+        if key:
+            task.update_secrets({"RHO_AGENT_API_KEY": key})
         # The VM stops when idle. A stopped VM can restart only in its own zone,
         # so the results are copied here while it is still up.
         request = sky.launch(task, cluster_name=CLUSTER, idle_minutes_to_autostop=30)

@@ -37,6 +37,7 @@ envs:
   LAUNDRY_MODEL: gpt-6.2-sol
   LAUNDRY_REASONING_EFFORT: medium
   LAUNDRY_CONSOLIDATE: "1"
+  LAUNDRY_EVAL_MODULE: ""
   LAUNDRY_MAX_COST: "8"
 setup: |
   env -u RHO_AGENT_API_KEY LAUNDRY_SIM_ONLY=1 bash scripts/prepare-lehome.sh
@@ -70,6 +71,10 @@ run: |
   if ! env -u RHO_AGENT_API_KEY timeout 18m uv run --locked python -m laundry_robot.motion_check --lift --garment "$LAUNDRY_GARMENT" --kind "$LAUNDRY_KIND" "$out"; then
     tail -45 "$out/sim.log" | sed -E 's@/sim/[A-Za-z0-9_-]+@/sim/REDACTED@g'
     exit 1
+  fi
+  if [ "$mode" = eval-work ]; then
+    env -u RHO_AGENT_API_KEY timeout 60m bash scripts/run-eval-work.sh
+    exit 0
   fi
   [ "$mode" = practice ] || [ "$mode" = practice-prior-work ] || { echo "unknown job mode: $mode"; exit 1; }
   timeout 180m bash scripts/run-practice.sh
