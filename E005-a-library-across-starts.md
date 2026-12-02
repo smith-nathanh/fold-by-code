@@ -10,22 +10,23 @@ Wait for Nathan's go-ahead before launching cloud jobs.
 
 | | |
 |---|---|
-| Status | Two launches on 2026-12-01 failed on the simulator before the agent could act. A likely cause is fixed but not yet confirmed. Nothing tested yet. See [First launch](#first-launch) |
-| Controller | rho-agent (pinned `d8c4176`) with `gpt-6.2-sol`, medium reasoning, as in E004 |
-| Run | One practice session on `Pant_Short_Seen_0`, eight episodes of 1,500 actions, each from a different start |
-| Starts with | An empty `work/` |
+| Status | Ran end to end on 2026-12-02 UTC (commit `1000c4e`, Job 11). **All 8 of 8 distinct practice starts folded** in 13 of 14 episodes, leaving a clean, offline-tested camera-driven library in `work/`. See [Result](#result) |
+| Controller | rho-agent (pinned `d8c4176`) with `gpt-6.2-sol`, medium reasoning, plus a short CPU-only post-episode consolidation pass |
+| Run | One practice session on `Pant_Short_Seen_0`: 8 distinct starts, 14 episodes of 1,500 actions, up to 3 attempts per start (`same_start=True` retries) |
+| Starts with | An empty `work/` (initialized as a Git repo) |
 | Limits | $8 of model spend, 150 minutes, 500 model calls |
 
 ## What changes from E004
 
 | | E004 | E005 |
 |---|---|---|
-| Start | The same in every episode | Different in every episode |
-| Episodes | 4 | 8 |
-| What the brief asks for | Fold the garment; save what you want | Fold the garment, and build a library a later agent will use on other starts and garments |
+| Start | The same in every episode | 8 distinct starts (`same_start=True` retries up to 3 attempts; `success` advances) |
+| Episodes | 4 | 14 |
+| What the brief asks for | Fold the garment; save what you want | Fold across starts, build a Git-backed library in `work/` (debug files in `scratch/`), hand off to a later agent |
+| Client / harness | Finite-diff tilt IK; no terminal frame; no consolidation | Analytical tilt IK, interpolated `cartesian_path`, `r.rgb`, terminal `done` frames, `/sim_exited`, post-episode consolidation |
 | Time limit | 90 minutes | 150 minutes |
 
-The model, its reasoning setting and the spend cap are the same as in E004, so a difference in outcome comes from the starts, the episodes or the brief. The grasp hint stays in the brief. The robot client, the action budget per episode and the scorer are unchanged.
+The model (`gpt-6.2-sol`, medium reasoning), spend cap ($8), action budget per episode (1,500), grasp hint, and scorer are unchanged from E004. Because the starts, workspace/reset harness, client ergonomics, and consolidation pass changed together, E005 tests the combined multi-start library-building setup rather than isolating any single change.
 
 ## What the brief now says
 
@@ -116,7 +117,61 @@ With the longer brief the agent reads and plans for longer before it moves.
 
 The likely cause is Isaac Sim's hang detector. Its app configuration on the VM sets `hangDetector.enabled = true` and `hangDetector.timeout = 120`. The simulator's main loop is blocked while it waits for the agent's next action, and across every session that kept running, the longest such wait was 97 seconds. Both failures waited longer than 120.
 
-`scripts/run-agent-sim.sh` now starts the simulator with the hang detector off. This is not yet confirmed by a run. The lift check at the start of each job uses the same launch, so a rejected setting would show there before any model spend.
+`scripts/run-agent-sim.sh` initially tried to pass `--kit_args` on the CLI, which failed in two ways before Job 11 succeeded:
+
+1. **Job 9 (`argparse` quoting):** Passing `"--kit_args", "--/app/hangDetector/enabled=false"` as two tokens caused Python's `argparse` to treat `--/app/...` as a flag (`expected one argument`). Caught by the pre-spend lift check ($0 model spend); fixed in `a64eff0` with `--kit_args=--/...`.
+2. **Job 10 (upstream overwrite):** Upstream `lehome-challenge/scripts/utils/common.py`'s `launch_app_from_args()` unconditionally overwrites `args.kit_args` with `--/log/level=error ...`, silently discarding CLI `--kit_args`. The hang detector fired again at 128s and deadlocked Isaac in a recursive `_abort_signal_handle_callback` (`RecursionError`). Job 10 was cancelled; fixed in `1000c4e` by constructing `AppLauncher` directly in `scripts/sim-observer.py` with `--/app/hangDetector/enabled=false` and asserting `carb.settings.get_settings().get("/app/hangDetector/enabled") is False` at startup.
+
+## Result
+
+2026-12-02 UTC, code at `1000c4e` (SkyPilot Job 11). Results, logs, Git-backed `work/`, and 13 replay videos (`replay-episode-0.mp4` .. `replay-episode-12.mp4`) are in `results/laundry-practice-20261202T0320Z-job-11/practice-20261202T032419Z/`.
+
+| | |
+|---|---|
+| Outcome | **8 of 8 distinct starts folded**, confirmed by the scorer (`success`), using 13 of 14 episodes |
+| Instability | **None** across 14,236 total actions (116 chunks) |
+| First-try folds | 4 of 8 starts (starts 0, 4, 5, 6); start 5 was fully automatic with zero manual pixel overrides |
+| Fastest fold | Start 3 (episode 7): **269 steps** (3 chunks, 66 s — well under the 600-step policy budget) |
+| Spend & time | Actor: **$3.96** (~65 min, 27.8M input / 27.6M cached / 78K output tokens); Consolidator: **$0.16** (~1 min); **$4.12 total** |
+| Library left in `work/` | 10 clean Git commits (`2bf8865`), 7 Python modules, 7 compact `.npz` silhouette fixtures (~1.3 KB each), 10 offline unit tests, `README.md`; **0 raw `.npy` recordings or debug PNGs** |
+
+### Episode-by-episode breakdown
+
+| Ep | Start (Demo) | Attempt | Outcome | Steps | Chunks | Min distances (waist, legs) | Wall time | Notes |
+|---:|---|---:|---|---:|---:|---|---:|---|
+| 0 | 0 (demo 1) | 0 | **success** | 1,409 | 13 | 0.64, 0.54 | 495 s | Built initial camera-driven pipeline; cuff slipped then camera-guided flap pickup finished |
+| 1 | 1 (demo 2) | 0 | reset | 998 | 8 | 1.44, 1.38 | 367 s | Retried via `same_start=True` |
+| 2 | 1 (demo 2) | 1 | reset | 1,167 | 10 | 1.56, 1.45 | 271 s | Retried via `same_start=True`; updated scoop to close jaws during entry |
+| 3 | 1 (demo 2) | 2 | **success** | 719 | 7 | 0.91, 0.48 | 219 s | Supervised edge picks + second two-edge flap arc |
+| 4 | 2 (demo 4) | 0 | reset | 1,495 | 11 | 1.41, 0.51 | 345 s | Retried via `same_start=True`; fixed clamp command preservation across phases |
+| 5 | 2 (demo 4) | 1 | **success** | 1,109 | 9 | 0.73, 0.26 | 268 s | Supervised picks + paired repair + final flap pickup |
+| 6 | 3 (demo 5) | 0 | reset | 1,498 | 11 | 0.69, 1.41 | 343 s | Retried via `same_start=True` |
+| 7 | 3 (demo 5) | 1 | **success** | **269** | 3 | 0.52, 0.49 | 66 s | Camera-selected edge patches and slightly wider placement |
+| 8 | 4 (demo 6) | 0 | **success** | 1,139 | 9 | 0.68, 0.34 | 244 s | First try: supervised initial picks + two automatic paired repairs |
+| 9 | 5 (demo 7) | 0 | **success** | 1,109 | 9 | 0.89, 0.32 | 223 s | **First try, fully automatic:** automatic picks + two automatic paired repairs (`--steps 104`) |
+| 10 | 6 (demo 8) | 0 | **success** | 1,109 | 9 | 0.28, 0.50 | 278 s | First try: supervised picks + one automatic repair + supervised top-cuff sweep |
+| 11 | 7 (demo 9) | 0 | reset | 1,496 | 11 | 0.49, 1.36 | 360 s | Retried via `same_start=True`; added `align_layer.py` for bunched upper layer |
+| 12 | 7 (demo 9) | 1 | **success** | 719 | 6 | 0.94, 0.19 | 133 s | Supervised pickup/landing + one automatic paired repair |
+
+### What the agent built in `work/`
+
+The library is genuinely camera-driven, depth-based (table-plane segmentation rather than stripe-color thresholds), and organized as a clean Git repo (final commit `2bf8865`):
+
+- `vision.py`: segments fabric above `table_height`, projects top-camera rays, fits a metric fold axis via bilateral overlap and cuff gap.
+- `reach.py`, `motion.py`, `control.py`: SO-101 IK candidate search verified by full FK, scoop-and-close primitives with clamp-command preservation across chunks, depth-checked test lifts, and continuous tilt-scheduled Cartesian transport.
+- `shorts.py`: ranks reachable same-side edge pairs, plans reflected placements, and detects exposed flaps for repair.
+- `run_shorts.py`, `align_layer.py`: main folding CLI (supports `--dry`, `--edge`, `--land`, `--reference`, `--repairs`) plus a camera-guided upper-layer alignment tool.
+- `fixtures/` & `tests/`: 7 compact metric silhouette `.npz` fixtures (`shorts-01.npz` .. `shorts-07.npz`) and 10 offline unit tests (`test_geometry.py`, `test_workflows.py`).
+
+### What worked and what to watch next
+
+- **All harness upgrades paid off:** `same_start=True` retries were used cleanly on every failed start (starts 1, 2, 3, 7) to isolate and fix library bugs before advancing; `scratch/` kept `work/` spotless; and the $0.16 post-episode consolidator caught and fixed 4 real bugs (step-budget accounting, preview directory creation, NumPy row handling, CLI validation), added workflow tests, and committed the handoff without touching the bridge.
+- **Zero `simulator_unstable` across 14,236 actions** (vs. 2 of 4 episodes lost in E004b).
+- **Important caveats to carry into evaluation:**
+  1. **Agent-in-the-loop vs. fully autonomous:** Only start 5 folded 100% automatically via `work.run_shorts`; the other 7 starts used agent-supervised pixel picks (`--edge` / `--land`) or repairs.
+  2. **Gripper release at `success`:** As in E004, on 7 of 8 successes both grippers were still closed (`-0.17` rad) when LeHome latched `success` (on start 0 left was open at `0.65` and right closed at `-0.16`).
+  3. **Step budget:** Only start 3 finished under the 600-step policy cap (269 steps); the other 7 folds took 719–1,409 steps, largely because multi-stage repairs and test lifts consume steps.
+- **Next step:** Freeze `work/` at `2bf8865` and evaluate fresh sessions (1 episode per start, `--no-consolidate`) on the untouched held-out starts (`starts/pant_short_seen_0-held-out.json`, especially demos 11–19) against an empty-`work/` control—then test transfer to a second shorts instance (`Pant_Short_Seen_1`) and eventually unseen garments.
 
 ## What changed in the code
 
