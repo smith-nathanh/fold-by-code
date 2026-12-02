@@ -10,7 +10,7 @@ Wait for Nathan's go-ahead before launching cloud jobs.
 
 | | |
 |---|---|
-| Status | Ran on 2026-12-02 UTC (commit `1913631`, Job 12). **0 of 8 starts folded under the 600-step budget** across 16 episodes (13 resets, 2 `simulator_unstable`, 1 `budget`). See [Result](#result) |
+| Status | Ran twice on 2026-12-02 UTC: **GPT-6.2 Sol** (Job 12, `1913631`): **0/8** starts folded; **Claude Fable 5.2** (Job 13, `ce8f253`, medium reasoning): **6/8 starts folded (6/6 consecutive once fixed), 100% autonomous, 179–299 steps** (median 179 steps!). Ready for held-out shorts evaluation. See [Result](#result) and [Paired run: Claude Fable 5.2](#paired-run-claude-fable-52-job-13) |
 | Controller | rho-agent (pinned `d8c4176`) with `gpt-6.2-sol`, medium reasoning, plus post-episode consolidation (same as E005) |
 | Run | One optimization session on `Pant_Short_Seen_0`: the same 8 practice starts (`starts/pant_short_seen_0-practice.json`), **16 episodes of 600 actions**, up to 3 attempts per start (`same_start=True`) |
 | Starts with | Frozen `work/` from E005 (`results/laundry-practice-20261202T0320Z-job-11/practice-20261202T032419Z/work/`, commit `2bf8865`), including Git history, 7 silhouette fixtures, and 10 offline unit tests |
@@ -108,7 +108,51 @@ Rather than adding a one-off prompt override, the real evaluation bar now lives 
 1. **The 600-step cap exposed E005's hidden bottleneck (cuff retention on automatic first picks).** In E005, automatic first-pass grasps *also* routinely dropped or missed the cuff—E005 reached 8/8 only because 1,500 steps allowed 2–3 slow repair rounds (719–1,409 steps). In E006, the waistband folded cleanly on **7 of 8 starts** (`0.21–0.70`), but the distal cuff slipped mid-arc almost every time, leaving room for at most one rushed repair inside 600 steps.
 2. **Aggressive compression caused slips and instability.** Agent 2 immediately wrote a new `--compact` 289-step fold pipeline (`shorts_policy.py` + `relief.py`, `289` initial + `292` repair = `581` steps) and spent all 16 episodes iterating on it instead of reproducing a working fold first and speeding it up incrementally. Faster/shallower bare-table repairs also triggered the 2 `simulator_unstable` episodes (0 occurred in E005).
 3. **Why E006's `work/` is still informative:** The agent cleanly preserved E005's modules, added depth-relief ledge detection (`relief.py`) and preflighted `shorts_policy.py`, expanded offline tests from 10 to 20, and diagnosed the core physics failure accurately in `work/README.md`: a vertical test-lift depth count is not proof of a clamp that survives lateral transport tension.
-4. **Harness note found on the way:** SkyPilot's `workdir` sync excludes `.git/` directories by default, so `prior-work/.git` from E005 was stripped before reaching the VM (E006 saw all inherited files and `README.md`, but `git -C work log` started fresh at `Snapshot inherited work`). Archiving `prior-work` as a tarball in `scripts/submit-practice.py` (like `rho-source.tar`) will preserve full multi-session Git history going forward.
+4. **Harness note found on the way:** SkyPilot's `workdir` sync excludes `.git/` directories by default, so `prior-work/.git` from E005 was stripped before reaching the VM (E006 saw all inherited files and `README.md`, but `git -C work log` started fresh at `Snapshot inherited work`). Fixed in `8a40068` by archiving `prior-work` into `prior-work.tar` (used in Job 13 below, preserving all 10 E005 commits verbatim).
+
+## Paired run: Claude Fable 5.2 (Job 13)
+
+2026-12-02 UTC, code at `ce8f253` (`rho-agent` `4640915` with Anthropic Messages API backend, `prior-work.tar` preserving E005's full 10-commit Git history). Exact same E006 setup (`Pant_Short_Seen_0`, same 8 practice starts, 16 episodes × 600 steps, inheriting E005's `work/` at `2bf8865`) with `--model claude-fable-5-2 --reasoning-effort medium --max-cost 15`. Results, `work/` (`eeb2d6d`), and 16 replay videos are in `results/laundry-practice-20261202T1631Z-job-13/practice-20261202T163242Z/`.
+
+| Metric | E005 (`gpt-6.2-sol`, 1,500 cap) | E006 Job 12 (`gpt-6.2-sol`, 600 cap) | E006 Job 13 (`claude-fable-5-2`, 600 cap) |
+|---|---|---|---|
+| Distinct starts folded | 8 / 8 | 0 / 8 | **6 / 8** (**6 / 6** once final code landed!) |
+| Folded in **≤600 steps** | 1 / 8 | 0 / 8 | **6 / 8** (179–299 steps) |
+| **Fully autonomous** folds (no pixel picks) | 1 / 8 | 0 / 8 | **6 / 6** successes (**100% autonomous**) |
+| **First-try** folds after final code (`ea0695c`) | — | 0 | **5 / 5** (starts 4, 5, 6, 7, and 0 revisit in 179–209 steps) |
+| Median steps on successful folds | 1,109 | — | **179** (organizer demos: 128–216!) |
+| `simulator_unstable` endings | 0 / 13 | 2 / 16 | **0 / 16** |
+| Spend & wall time | $3.96 + $0.16 ($4.12, ~66m) | $3.09 + $0.14 ($3.23, ~35m) | **$3.30 + $0.74 ($4.04, ~25m)** |
+
+### Episode-by-episode breakdown (Job 13, Claude Fable 5.2)
+
+| Ep | Start (Demo) | Att | Outcome | Steps | Chunks | Min distances (waist, legs) | Wall time | Notes |
+|---:|---|---:|---|---:|---:|---|---:|---|
+| 0–2 | 0 (demo 1) | 0–2 | reset | 575, 502, 438 | 17, 39, 5 | 1.54/0.85, 1.57/1.65, 1.06/1.44 | 223, 184, 141 s | Diagnosed unmirrored left roll and roll-0 bulldozing |
+| 3–5 | 1 (demo 2) | 0–2 | reset | 255, 218, 218 | 3, 5, 5 | 1.47/1.35, 1.47/1.34, 1.52/0.89 | 92, 74, 69 s | Used before carry-arc fix; never re-tested with final code |
+| 6–8 | 2 (demo 4) | 0–2 | reset | 314, 254, 254 | 4, 3, 3 | 1.55/0.30, 1.48/0.38, 1.48/0.40 | 92, 62, 82 s | Both corners carried cleanly; landed 3–4 cm short before overshoot |
+| 9 | 3 (demo 5) | 0 | reset | 254 | 3 | 1.64, 0.21 | 71 s | Added one-arm retry + overshoot (`ea0695c`) |
+| 10 | 3 (demo 5) | 1 | **success** | **299** | 4 | **0.88, 0.25** | 55 s | Autonomous; one-arm retry recovered missed waist corner |
+| 11 | 4 (demo 6) | 0 | **success** | **209** | 2 | **0.93, 0.50** | 40 s | **First try, 100% autonomous** (`python -m work.fold`) |
+| 12 | 5 (demo 7) | 0 | **success** | **179** | 2 | **0.39, 0.41** | 34 s | **First try, 100% autonomous** |
+| 13 | 6 (demo 8) | 0 | **success** | **179** | 2 | **0.86, 0.83** | 34 s | **First try, 100% autonomous** |
+| 14 | 7 (demo 9) | 0 | **success** | **179** | 2 | **0.54, 0.34** | 35 s | **First try, 100% autonomous** |
+| 15 | 0 (demo 1) | 0 | **success** | **179** | 2 | **0.42, 0.44** | 34 s | **First try on revisit, 100% autonomous** |
+
+### Why Claude Fable 5.2 succeeded where GPT-6.2 Sol stalled
+
+Instead of compressing a broken grasp into a hurry-up repair loop, Claude Fable 5.2 diagnosed **three physical root causes** in E005's inherited code (`work/fold.py` + `work/grasp.py`):
+
+1. **Mirrored wrist roll (`left -1.08, right +1.08`):** E005 used `+1.08` on both arms, causing the unmirrored left arm to push the waistband corner away rather than scoop it. Mirroring fixed left-arm acquisition.
+2. **Slack-limited carry arc (`peak <= 0.6 × distance_to_axis`):** E005's arc rose higher than the cloth slack between the grip and fold hinge, pulling the fabric straight out of the jaws mid-carry. Capping peak height eliminated mid-carry slips across all subsequent starts.
+3. **One-arm retry + 3.5 cm landing overshoot:** If one arm misses `control.lifted_pixels`, only that arm re-scoops while the other holds (recovered start 3 in 299 steps). Aiming 3.5 cm past the mirror point compensates for trailing-edge tuck.
+
+### Honest caveats & next step
+
+- **Starts 1 and 2 were never re-run with the final `ea0695c` code** (all 16 episodes ran out right after start 0 folded on revisit).
+- **No short-landing recovery yet:** Fable 5.2 deleted E005's supervised repair tools (`shorts.py`, `run_shorts.py`, `align_layer.py`, still recoverable from commit `2bf8865` in `work/`'s Git history) and left no autonomous flap-repair fallback if a fold lands short.
+- **Same gripper-release caveat:** `success` latched during the carry (grips `-0.17, -0.17`) before opening jaws, as in E004/E005.
+- **Ready for held-out shorts evaluation (E006a):** Freeze `work/` at `eeb2d6d` (`results/laundry-practice-20261202T1631Z-job-13/practice-20261202T163242Z/work`) and evaluate on untouched held-out starts (`starts/pant_short_seen_0-held-out.json`, demos 11–19) and/or a second shorts mesh (`Pant_Short_Seen_1`) under a 1-episode, 600-step budget!
 
 ## Launch command
 
