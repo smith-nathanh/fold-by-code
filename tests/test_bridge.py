@@ -63,8 +63,15 @@ class BridgeTest(unittest.TestCase):
                 self.assertEqual(after["joints"], [0.1]*12)
                 rows = [[0.1]*12, [0.2]*12, [0.3]*12]
                 end = robot.submit(after["frame"], rows)
-                self.assertEqual(end, {"done": True, "reason": "success", "targets_issued": 3,
-                                       "episode": 0, "episodes_left": 0})
+                self.assertEqual(
+                    {k: end[k] for k in ("done", "reason", "targets_issued", "episode",
+                                         "episodes_left", "start_index", "starts_folded")},
+                    {"done": True, "reason": "success", "targets_issued": 3,
+                     "episode": 0, "episodes_left": 0, "start_index": 0, "starts_folded": 1},
+                )
+                self.assertNotIn("frame", end)
+                self.assertEqual(end["joints"], [0.2]*12)
+                self.assertEqual(robot.rgb(end, "top").tolist(), [[[0, 255, 0]]])
                 with self.assertRaisesRegex(RuntimeError, "expired"):
                     robot.submit(obs["frame"], rows)
                 worker.join(4)
@@ -159,8 +166,86 @@ class BridgeTest(unittest.TestCase):
         session.handle("/actor/submit", {"frame": first["frame"], "targets": [[0]*12]*6})
         end = session.handle("/actor/observe", {})
         self.assertEqual((end["reason"], end["targets_issued"]), ("simulator_unstable", 2))
+        self.assertNotIn("images", end)
+        self.assertNotIn("joints", end)
         worker.join(4)
         self.assertEqual(lengths, [2])
+
+    def test_sim_exited_ends_session_and_unblocks_actor(self):
+        session = Session("shirt", "top_long", 7, 5, io.StringIO(), timeout=3, episodes=4)
+        session.handle("/next_task", {})
+        result = []
+        actor = Thread(target=lambda: result.append(session.handle("/actor/observe", {})))
+        actor.start()
+        session.handle("/sim_exited", {"reason": "simulator_exited_134"})
+        actor.join(3)
+        self.assertEqual(len(result), 1)
+        self.assertEqual((result[0]["done"], result[0]["reason"], result[0]["episodes_left"]),
+                         (True, "simulator_exited_134", 0))
+        with self.assertRaisesRegex(ValueError, "no episodes left"):
+            session.handle("/actor/reset", {})
+
+    def test_varied_starts_retry_cap_and_advance_skips_folded(self):
+        poses = [[0.0, 0, 0.67, 0, 0, 90],
+                 [0.1, 0, 0.67, 0, 0, 90],
+                 [0.2, 0, 0.67, 0, 0, 90]]
+        session = Session("shorts", "pant_short", 0, 5, io.StringIO(), timeout=3,
+                          episodes=5, poses=poses, max_attempts_per_start=2)
+        seen_poses = []
+
+        def simulate():
+            while True:
+                task = session.handle("/next_task", {})
+                if task.get("shutdown"):
+                    return
+                seen_poses.append(task["initial_pose"][0])
+                session.handle("/reset", {})
+                ep = task["ep_idx"]
+                steps = 0
+                while True:
+                    reply = session.handle("/infer", observation())
+                    if reply.get("stop"):
+                        break
+                    steps += 1
+                    # Episode 2 (start 1) succeeds after one action.
+                    if ep == 2 and steps == 1:
+                        session.handle("/update_check_status", {"check_status": [True]})
+                        break
+
+        worker = Thread(target=simulate)
+        worker.start()
+        try:
+            obs0 = session.handle("/actor/observe", {})
+            self.assertEqual((obs0["start_index"], obs0["start_attempt"], obs0["can_retry_same_start"]),
+                             (0, 0, True))
+            # Retry same start once (allowed).
+            obs1 = session.handle("/actor/reset", {"same_start": True})
+            self.assertEqual((obs1["start_index"], obs1["start_attempt"], obs1["can_retry_same_start"]),
+                             (0, 1, False))
+            # Exceeding max_attempts_per_start is rejected.
+            with self.assertRaisesRegex(ValueError, "attempt limit"):
+                session.handle("/actor/reset", {"same_start": True})
+            # Default reset advances to start 1.
+            obs2 = session.handle("/actor/reset", {})
+            self.assertEqual((obs2["start_index"], obs2["start_attempt"]), (1, 0))
+            # Start 1 succeeds on one step; same_start retry is now forbidden.
+            session.handle("/actor/submit", {"frame": obs2["frame"], "targets": [[0]*12]})
+            done2 = session.handle("/actor/observe", {})
+            self.assertEqual((done2["reason"], done2["starts_folded"], done2["can_retry_same_start"]),
+                             ("success", 1, False))
+            self.assertIn("images", done2)
+            with self.assertRaisesRegex(ValueError, "already folded"):
+                session.handle("/actor/reset", {"same_start": True})
+            # Advance to start 2, then wrap around skipping folded start 1 -> back to start 0.
+            obs3 = session.handle("/actor/reset", {})
+            self.assertEqual(obs3["start_index"], 2)
+            obs4 = session.handle("/actor/reset", {})
+            self.assertEqual(obs4["start_index"], 0)
+            with session.changed:
+                session.finish("test_done")
+        finally:
+            worker.join(4)
+        self.assertEqual(seen_poses, [0.0, 0.0, 0.1, 0.2, 0.0])
 
     def test_overhead_frames_are_saved_for_replay(self):
         with TemporaryDirectory() as tmp:

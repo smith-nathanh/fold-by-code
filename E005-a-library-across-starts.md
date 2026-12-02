@@ -82,6 +82,16 @@ Each later stage is its own experiment, decided after the one before. Each start
 
 Between stages, a short evaluation gives the library to a fresh agent for one episode each on starts it has not practised, and counts folds.
 
+### Keeping evaluation strictly airtight
+
+Ilia Larchenko's official LeHome Sim score (79.63%) evaluated 80 garments × 10 trials: 40 `*_Seen_*` garments (10 per category, which entrants trained BC/RL on) and 40 `*_Unseen_*` garments (8 public, 2 per category, plus 32 private). To keep our practice-to-eval split free of leakage as the library grows across stages:
+
+- **Never practice on any public `*_Unseen_*` garment.** Reserve all 8 public unseen garments (2 per category) strictly for final held-out evaluation.
+- **Partition `*_Seen_*` garments too.** Restrict all practice sessions to a fixed subset (e.g. `Seen_0..4`) and hold out the rest (`Seen_5..9`) alongside the public `Unseen_*` garments so held-out tests measure generalization to unseen meshes, cuts, and textures—not only new poses of the same garment.
+- **Keep start poses and seeds disjoint.** Practice only on designated practice poses/seeds (e.g. `starts/pant_short_seen_0-practice.json`), never on held-out poses or final evaluation seeds. (Note: demonstration 3 in `pant_short_seen_0-held-out.json` was run once in E004b, though E005 starts from an empty `work/`; demos 11–19 and fresh random seeds are completely untouched.)
+- **Freeze `work/` during evaluation.** Give every held-out trial a fresh agent session, an identical frozen copy of `work/` (never carrying edits across eval trials), 1 episode per start, and `--no-consolidate`. Compare against both an empty-`work/` control and Ilia's released `lehome_sim` checkpoint on the exact same garments, initial poses/seeds, and 600-step headline budget.
+- **No iterative tuning on the final eval set.** Use intermediate dev checks on held-out starts of practice garments to decide stage transitions; run the final `Unseen_*` + reserved `Seen_5..9` suite only once per frozen library version, without inspecting failures to patch the library for those garments.
+
 ## First launch
 
 The first launch tested nothing. The simulator process aborted as it ran the first of the agent's first 207 actions, about three minutes into the session. The agent got no more camera frames, could not start another episode, and stopped after ten minutes having spent $0.37. It saved a plan it could not check.
@@ -110,9 +120,16 @@ The likely cause is Isaac Sim's hang detector. Its app configuration on the VM s
 
 ## What changed in the code
 
-- `scripts/submit-practice.py` takes `--starts`, `--model`, `--max-cost` and `--episodes`.
-- The bridge takes one start per episode.
-- The session's time limit is 150 minutes, up from 90, to fit eight episodes.
+Full breakdown and rationale are recorded in [notes/2026-12-01-harness-and-library-upgrades.md](notes/2026-12-01-harness-and-library-upgrades.md).
+
+- `scripts/submit-practice.py` takes `--starts`, `--episodes` (can exceed `len(--starts)` to allow per-start retries), `--max-attempts-per-start`, `--model`, `--reasoning-effort`, `--no-consolidate`, and `--max-cost`.
+- The bridge supports a pool of distinct starts with decoupled retry (`r.reset(same_start=True)`, capped per start and forbidden after a fold succeeds on that start) vs. advance (`r.reset()`, always advancing to an unfolded start when available).
+- Simulator crashes/exits now notify the bridge via `/sim_exited`, immediately terminating the session with `simulator_exited*` instead of hanging with stale `episodes_left`.
+- Terminal `done` responses for `success` and `budget` now include the final camera images, depth, and joints so the agent can visually inspect how an episode ended.
+- `kinematics.py` now uses an analytical Jacobian for `tilt` (much faster planning), reports closest position/tilt errors on IK failure, and `cartesian_path` supports smooth `(start, end)` interpolation for `tilt`, `roll`, and `gripper`. `client.py` adds `r.rgb(obs, camera)`.
+- `scripts/prepare-actor.sh` separates ephemeral `scratch/` from persistent `work/` and initializes `work/` as a Git repository so history carries across sessions.
+- `scripts/practice-agent.py` reframes the kickoff prompt around multi-start library building and runs a short post-episode consolidation pass (CPU-only, no robot calls) to tidy `work/`, update `work/README.md`, run offline tests, and commit the final library state.
+- `TASK.md` removes the `gripper_load` red herring for thin cloth, documents SO-101 jaw/roll conventions and table-contact stability, documents `scratch/` vs. git-backed `work/` and offline observation fixtures, and explains `same_start` reset semantics.
 - `--model gpt-6.2-astra` is available for a later run. Its prices are entered as $8, $0.40 cached and $40 per million tokens, from third-party price lists.
 - rho-agent stays at the pinned commit.
 
@@ -120,5 +137,5 @@ The likely cause is Isaac Sim's hang detector. Its app configuration on the VM s
 
 ```bash
 ~/.local/share/uv/tools/skypilot/bin/python scripts/submit-practice.py --garment Pant_Short_Seen_0 --kind pant_short \
-  --starts starts/pant_short_seen_0-practice.json
+  --starts starts/pant_short_seen_0-practice.json --episodes 14 --max-attempts-per-start 3
 ```

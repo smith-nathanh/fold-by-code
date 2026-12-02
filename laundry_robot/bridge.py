@@ -23,18 +23,24 @@ MAX_JOINT_READING = 4.0
 
 
 class Session:
-    """One garment and seed, attempted over one or more episodes from the same start."""
+    """One garment and seed, attempted over one or more episodes and starts."""
 
     def __init__(self, garment, kind, seed, budget, log, timeout=500, episodes=1,
                  frames=None, frame_every=5, poses=None,
-                 choose_pose=False):
+                 choose_pose=False, max_attempts_per_start=3):
         self.task = dict(garment_name=garment, garment_type=kind, seed=seed,
                          ep_idx=0, stop_on_success=True)
-        # One garment start pose per episode, [x, y, z, roll, pitch, yaw], or None to
-        # let the simulator draw the start from the seed.
-        if poses is not None and len(poses) != episodes:
-            raise ValueError("give one start pose for each episode")
+        # Garment start pose(s), [x, y, z, roll, pitch, yaw], or None to let the
+        # simulator draw the start from the seed.
+        if poses is not None:
+            poses = list(poses)
+            if not poses:
+                raise ValueError("poses must not be empty")
+        if max_attempts_per_start <= 0:
+            raise ValueError("max_attempts_per_start must be positive")
         self.poses = poses
+        self.varied_starts = bool(poses and len(poses) > 1)
+        self.max_attempts_per_start = max_attempts_per_start
         if poses is not None:
             self.task["initial_pose"] = poses[0]
         # For diagnosis only: let the actor name the next episode's garment pose.
@@ -51,15 +57,38 @@ class Session:
         self.session = None
         self.frame = None
         self.frame_at = None
+        self.last_observation = None
         self.scene = None
         self.observer_error = None
         self.pending = deque()
         self.episode = 0
+        self.start_index = 0
+        self.start_attempt = 0
+        self.starts_folded = set()
+        self.next_same_start = False
         self.steps = 0
         self.episode_ended = None  # why this episode stopped; None while it runs
         self.next_wanted = False
         self.ended = None  # why the whole session stopped
         self.start = monotonic()
+
+    def _starts_total(self):
+        return len(self.poses) if self.poses else 1
+
+    def _can_retry_same_start(self):
+        if not self.varied_starts:
+            return True
+        if self.episode_ended == "success" or self.start_index in self.starts_folded:
+            return False
+        return (self.start_attempt + 1) < self.max_attempts_per_start
+
+    def _next_start_index(self):
+        n = len(self.poses)
+        for offset in range(1, n + 1):
+            candidate = (self.start_index + offset) % n
+            if candidate not in self.starts_folded:
+                return candidate
+        return (self.start_index + 1) % n
 
     def record(self, **event):
         self.log.write(json.dumps(dict(elapsed_s=monotonic()-self.start, **event)) + "\n")
@@ -68,22 +97,35 @@ class Session:
     def finish_episode(self, reason, session_over=False):
         if self.episode_ended is None:
             self.episode_ended = reason
+            if reason == "success":
+                self.starts_folded.add(self.start_index)
+            if reason not in ("success", "budget"):
+                self.last_observation = None
             self.pending.clear()
             self.frame = None
-            self.record(event="episode_end", episode=self.episode, reason=reason,
-                        targets_issued=self.steps)
+            self.record(event="episode_end", episode=self.episode,
+                        start_index=self.start_index, start_attempt=self.start_attempt,
+                        reason=reason, targets_issued=self.steps)
         if self.ended is None and (session_over or self.episode + 1 >= self.episodes):
             self.ended = reason
-            self.record(event="end", reason=reason, targets_issued=self.steps)
+            self.record(event="end", reason=reason, targets_issued=self.steps,
+                        starts_folded=sorted(self.starts_folded))
         self.changed.notify_all()
 
     def finish(self, reason):
         self.finish_episode(reason, session_over=True)
 
     def status(self):
-        return {"done": True, "reason": self.episode_ended, "targets_issued": self.steps,
+        info = {"done": True, "reason": self.episode_ended, "targets_issued": self.steps,
                 "episode": self.episode,
-                "episodes_left": 0 if self.ended else self.episodes - self.episode - 1}
+                "episodes_left": 0 if self.ended else self.episodes - self.episode - 1,
+                "start_index": self.start_index, "start_attempt": self.start_attempt,
+                "starts_total": self._starts_total(),
+                "starts_folded": len(self.starts_folded),
+                "can_retry_same_start": False if self.ended else self._can_retry_same_start()}
+        if self.episode_ended in ("success", "budget") and self.last_observation is not None:
+            info.update(self.last_observation)
+        return info
 
     def handle(self, path, data):
         with self.changed:
@@ -96,12 +138,16 @@ class Session:
                 return {**self.frame, "stall_seconds_left": round(self.timeout - waited, 1)}
             if path == "/actor/spec":
                 return {"action_budget": self.budget, "episodes": self.episodes,
+                        "starts": self._starts_total(), "varied_starts": self.varied_starts,
+                        "max_attempts_per_start": (self.max_attempts_per_start
+                                                   if self.varied_starts else self.episodes),
                         "max_chunk": MAX_CHUNK,
                         "stall_timeout_s": self.timeout, "cameras": ["top", "left", "right"],
                         "scene": self.scene}
             if path == "/actor/reset":
                 if self.ended or self.episode + 1 >= self.episodes:
                     raise ValueError("no episodes left in this session")
+                same_start = bool(data.get("same_start", False))
                 pose = data.get("pose")
                 if pose is not None:
                     if not self.choose_pose:
@@ -109,7 +155,16 @@ class Session:
                     if not isinstance(pose, list) or len(pose) != 6 or not all(
                             type(x) in (int, float) and math.isfinite(x) for x in pose):
                         raise ValueError("a pose is six finite numbers: x, y, z, roll, pitch, yaw")
+                if same_start and self.varied_starts:
+                    if self.episode_ended == "success" or self.start_index in self.starts_folded:
+                        raise ValueError("this start is already folded; call reset() to move to the next start")
+                    if self.start_attempt + 1 >= self.max_attempts_per_start:
+                        raise ValueError(
+                            f"attempt limit ({self.max_attempts_per_start}) reached for start "
+                            f"{self.start_index}; call reset() to move to the next start"
+                        )
                 self.next_pose = pose
+                self.next_same_start = same_start
                 wanted = self.episode + 1
                 self.finish_episode("reset")
                 self.next_wanted = True
@@ -139,6 +194,9 @@ class Session:
 
             if path == "/launch_config":
                 return {**self.task, "budget": self.budget}
+            if path == "/sim_exited":
+                self.finish(data.get("reason") or "simulator_exited")
+                return {}
 
             session = data.get("session_id", "default")
             if self.session is not None and session != self.session:
@@ -157,20 +215,36 @@ class Session:
                     self.episode += 1
                     self.steps = 0
                     self.episode_ended = None
+                    self.last_observation = None
                     self.next_wanted = False
                     self.task["ep_idx"] = self.episode
                     if self.poses is not None:
-                        self.task["initial_pose"] = self.poses[self.episode]
-                    elif self.choose_pose:
-                        self.task["initial_pose"] = self.next_pose
+                        if self.varied_starts:
+                            if self.next_same_start:
+                                self.start_attempt += 1
+                            else:
+                                self.start_index = self._next_start_index()
+                                self.start_attempt = 0
+                            self.task["initial_pose"] = self.poses[self.start_index]
+                        else:
+                            self.start_attempt += 1
+                            self.task["initial_pose"] = self.poses[0]
+                    else:
+                        self.start_attempt += 1
+                        if self.choose_pose:
+                            self.task["initial_pose"] = self.next_pose
+                    self.next_same_start = False
                 self.session = session
                 self.started = True
-                self.record(event="start", episode=self.episode, task=self.task, budget=self.budget)
+                self.record(event="start", episode=self.episode,
+                            start_index=self.start_index, start_attempt=self.start_attempt,
+                            task=self.task, budget=self.budget)
                 return self.task
             if not self.started:
                 raise ValueError("simulator must request a task first")
             if path == "/reset":
                 self.record(event="reset", episode=self.episode,
+                            start_index=self.start_index, start_attempt=self.start_attempt,
                             garment_info=data.get("garment_info"),
                             augmentation_info=data.get("augmentation_info"))
                 return {}
@@ -207,6 +281,16 @@ class Session:
                 # played into a broken simulation and the readings mean nothing.
                 self.finish_episode("simulator_unstable")
                 return {"stop": True}
+            snapshot = {
+                "step": self.steps,
+                "joints": joints,
+                "effort": data.get("joint_effort"),
+                "images": {name: data[f"observation.images.{name}_rgb"]
+                           for name in ("top", "left", "right")},
+                "depth": data.get("top_depth"),
+                "wrist_cameras": data.get("wrist_cameras"),
+            }
+            self.last_observation = snapshot
             if self.steps >= self.budget:
                 self.finish_episode("budget")
                 return {"stop": True}
@@ -216,13 +300,12 @@ class Session:
                 self.frame = {
                     "frame": uuid4().hex, "episode": self.episode,
                     "episodes_left": self.episodes - self.episode - 1,
-                    "step": self.steps, "remaining": self.budget-self.steps,
-                    "joints": joints,
-                    "effort": data.get("joint_effort"),
-                    "images": {name: data[f"observation.images.{name}_rgb"]
-                               for name in ("top", "left", "right")},
-                    "depth": data.get("top_depth"),
-                    "wrist_cameras": data.get("wrist_cameras"),
+                    "start_index": self.start_index, "start_attempt": self.start_attempt,
+                    "starts_total": self._starts_total(),
+                    "starts_folded": len(self.starts_folded),
+                    "can_retry_same_start": self._can_retry_same_start(),
+                    "remaining": self.budget - self.steps,
+                    **snapshot,
                 }
                 self.frame_at = monotonic()
                 self.changed.notify_all()
@@ -282,19 +365,20 @@ def main():
     parser.add_argument("--timeout", type=float, default=500,
                         help="seconds the simulator waits for the actor before the session ends")
     parser.add_argument("--pose", type=float, nargs="+", metavar="N",
-                        help="garment start as x y z roll pitch yaw, instead of the start the "
-                             "seed draws: six numbers for every episode, or six per episode")
+                        help="garment start(s) as x y z roll pitch yaw, instead of the start the "
+                             "seed draws: six numbers for a fixed start, or 6*N for N varied starts")
+    parser.add_argument("--max-attempts-per-start", type=int, default=3,
+                        help="maximum attempts on the same start when varied starts are given")
     parser.add_argument("--choose-pose", action="store_true",
                         help="diagnosis only: let the actor place the garment at each reset")
     args = parser.parse_args()
-    if args.budget <= 0 or args.episodes <= 0:
-        parser.error("--budget and --episodes must be positive")
+    if args.budget <= 0 or args.episodes <= 0 or args.max_attempts_per_start <= 0:
+        parser.error("--budget, --episodes and --max-attempts-per-start must be positive")
     poses = None
     if args.pose:
-        if len(args.pose) not in (6, 6 * args.episodes):
-            parser.error("--pose takes six numbers, or six for each episode")
+        if len(args.pose) % 6 != 0:
+            parser.error("--pose takes a multiple of six numbers")
         poses = [args.pose[i:i + 6] for i in range(0, len(args.pose), 6)]
-        poses = poses * args.episodes if len(poses) == 1 else poses
     args.log.parent.mkdir(parents=True, exist_ok=True)
     os.umask(0o077)
     with args.log.open("x") as log:
@@ -302,7 +386,8 @@ def main():
                           episodes=args.episodes, frames=args.frames,
                           frame_every=args.frame_every, timeout=args.timeout,
                           choose_pose=args.choose_pose,
-                          poses=poses)
+                          poses=poses,
+                          max_attempts_per_start=args.max_attempts_per_start)
         with server_for(session, args.port) as server:
             url_file = args.log.with_suffix(args.log.suffix + ".sim-url")
             with url_file.open("x") as output:

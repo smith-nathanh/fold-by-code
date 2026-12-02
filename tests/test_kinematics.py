@@ -45,8 +45,31 @@ class KinematicsTest(unittest.TestCase):
             Robot.ik_to([0]*12, "left", goal, roll=4)
 
     def test_unreachable_goal(self):
-        with self.assertRaisesRegex(ValueError, "could not reach"):
+        with self.assertRaisesRegex(ValueError, r"could not reach.*best position error"):
             Robot.ik({"joints": [0]*12}, "left", [0, 0, 2])
+
+    def test_cartesian_path_interpolates_tilt_roll_and_gripper(self):
+        from laundry_robot.kinematics import cartesian_path, gripper_tilt
+        start = Robot.ik_to([0]*12, "right", [.22, .04, .06], tilt=0.0, roll=0.1)
+        start[11] = 0.5
+        rows = cartesian_path(start, {"right": [.25, .00, .08]}, 10, ease=False,
+                              tilt=(None, 0.5), roll=(None, -0.3), gripper={"right": (None, -0.1)})
+        self.assertEqual(len(rows), 10)
+        self.assertAlmostEqual(gripper_tilt(rows[4], "right"), 0.25, delta=.01)
+        self.assertAlmostEqual(gripper_tilt(rows[-1], "right"), 0.5, delta=.01)
+        self.assertAlmostEqual(rows[-1][10], -0.3, places=6)
+        self.assertAlmostEqual(rows[-1][11], -0.1, places=6)
+        self.assertAlmostEqual(rows[4][11], 0.2, places=6)
+
+    def test_rgb_decoding(self):
+        import base64
+        raw = bytes([10, 20, 30, 40, 50, 60])
+        obs = {"images": {"top": {"base64": base64.b64encode(raw).decode(),
+                                  "dtype": "uint8", "shape": [1, 2, 3]}}}
+        arr = Robot.rgb(obs, "top")
+        self.assertEqual(arr.shape, (1, 2, 3))
+        self.assertEqual(arr.dtype, np.uint8)
+        self.assertEqual(arr[0, 1].tolist(), [40, 50, 60])
 
 
 class LiftCheckTest(unittest.TestCase):

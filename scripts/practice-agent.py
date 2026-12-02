@@ -17,6 +17,9 @@ import subprocess
 MAX_COST_USD = float(os.environ.get("LAUNDRY_MAX_COST", 8))
 MAX_WALL_MINUTES = 150
 MAX_TURNS = 500
+MAX_CONSOLIDATION_TURNS = 25
+CONSOLIDATION_MAX_COST_USD = 1.5
+CONSOLIDATION_MAX_WALL_SECONDS = 15 * 60
 # USD per million tokens: input, cached input, output. The pinned rho-agent has
 # no table entry for these models. Sol's are from LiteLLM's list; Astra's are
 # from third-party price lists. Both double above 272K input tokens, which
@@ -71,37 +74,102 @@ async def main():
                        cwd=workspace, env=sandbox.env(), check=True)
     finally:
         preflight.unlink()
+    reasoning_effort = os.environ.get("LAUNDRY_REASONING_EFFORT", "medium")
+    if reasoning_effort not in ("low", "medium", "high"):
+        raise RuntimeError(f"Unsupported reasoning effort: {reasoning_effort}")
+    deadline = time.time() + MAX_WALL_MINUTES * 60
     config = AgentConfig(model=model, base_url="https://api.openai.com/v1",
                          system_prompt="You are controlling a simulated two-arm robot. Work from the terminal and inspect camera images with view_image.",
                          working_dir=str(workspace), access=access,
-                         tools=["bash", "view_image"], reasoning_effort="medium",
+                         tools=["bash", "view_image"], reasoning_effort=reasoning_effort,
                          max_cost_usd=MAX_COST_USD, max_wall_seconds=MAX_WALL_MINUTES * 60,
                          max_call_seconds=120, compact_at_tokens=240_000)
-    os.environ["RHO_AGENT_API_KEY"] = sys.stdin.readline().strip()
-    if not os.environ["RHO_AGENT_API_KEY"]:
+    api_key = sys.stdin.readline().strip()
+    if not api_key:
         raise RuntimeError("OpenAI credential missing")
+
+    def create_session(cfg):
+        os.environ["RHO_AGENT_API_KEY"] = api_key
+        try:
+            return SessionStore(store).create_session(Agent(cfg))
+        finally:
+            os.environ.pop("RHO_AGENT_API_KEY", None)
+
     try:
-        session = SessionStore(store).create_session(Agent(config))
+        session = create_session(config)
+        # The caps stop the run without warning, so the actor is told what they are.
+        (workspace / "session.json").write_text(json.dumps(dict(
+            deadline_unix=deadline, max_model_calls=MAX_TURNS,
+            max_cost_usd=MAX_COST_USD)))
+        carried_files = [p for p in (workspace / "work").iterdir()
+                         if p.name not in (".git", ".gitignore")]
+        carried = ("work/ holds the library earlier sessions saved (with git history); "
+                   "read it and check `git -C work log --oneline -n 10` before you act. "
+                   if carried_files else "")
+        varied = os.environ.get("LAUNDRY_STARTS") == "varied"
+        if varied:
+            goal = (
+                "Read TASK.md. This is a multi-start practice session: your goal is to fold as "
+                "many distinct starts as you can using reusable camera-driven code in work/, not "
+                "just fold once and stop. Call r.spec() to see how many starts, episodes, and "
+                "retries per start you have. Use r.reset(same_start=True) when debugging a failed "
+                "attempt on the same start, and r.reset() to advance to the next start (a fold "
+                "always advances). "
+            )
+        else:
+            goal = (
+                "Read TASK.md and fold the garment. This is a practice session with several "
+                "episodes from the same start; r.spec() says how many. "
+            )
+        result = await session.run(
+            goal + carried +
+            "Put debug photos, raw dumps and throwaway probes in scratch/ (not carried over); "
+            "keep only reusable code, docs, tests and lightweight observation fixtures in work/ "
+            "and commit milestones in work/. "
+            f"You have at most {MAX_WALL_MINUTES} minutes, {MAX_TURNS} model calls and "
+            f"${MAX_COST_USD} of model spend. The session stops without warning at whichever "
+            "comes first, so save anything worth keeping to work/ as you go.",
+            max_turns=MAX_TURNS)
+        (workspace.parent / "agent-result.json").write_text(json.dumps(
+            dict(status=result.status, usage=result.usage, text=result.text), indent=2))
+        print("Actor ended:", result.status, "usage:", result.usage, flush=True)
+
+        # Post-episode consolidation: run a short CPU-only wrap-up turn to tidy
+        # work/, update documentation, verify offline tests, and commit to git.
+        spent = float((result.usage or {}).get("total_cost_usd", 0.0))
+        remaining_cost = MAX_COST_USD - spent
+        remaining_wall = deadline - time.time()
+        if (os.environ.get("LAUNDRY_CONSOLIDATE", "1") != "0"
+                and remaining_cost >= 0.25 and remaining_wall >= 180):
+            consolidate_cfg = AgentConfig(
+                model=model, base_url="https://api.openai.com/v1",
+                system_prompt="You are curating the persistent robot folding library in work/ for the next session. Do not call the robot simulator.",
+                working_dir=str(workspace), access=access,
+                tools=["bash"], reasoning_effort=reasoning_effort,
+                max_cost_usd=min(CONSOLIDATION_MAX_COST_USD, remaining_cost),
+                max_wall_seconds=min(CONSOLIDATION_MAX_WALL_SECONDS, remaining_wall),
+                max_call_seconds=120, compact_at_tokens=240_000)
+            consolidator = create_session(consolidate_cfg)
+            summary = (result.text or "").strip()
+            if len(summary) > 4000:
+                summary = summary[:4000] + "\n...[truncated]"
+            c_result = await consolidator.run(
+                "The robot episodes are over. Do NOT contact the robot bridge.\n"
+                "Review work/ (`git -C work status`, `git -C work diff`, and files in work/ and scratch/) "
+                "and leave work/ clean and ready for the next agent:\n"
+                "1. Remove throwaway one-off scripts, raw debug PNGs, and hardcoded joint recordings "
+                "from work/ (keep reusable modules, offline tests, and lightweight observation fixtures).\n"
+                "2. Ensure work/README.md clearly documents the library layout, how to run it, what was "
+                "actually verified on which starts, and one-sentence notes on dead ends.\n"
+                "3. Run any offline unit/geometry/perception tests in work/ and fix obvious bugs.\n"
+                "4. Commit the final state in work/ with `git -C work add -A && git -C work commit -m ...`.\n\n"
+                f"Actor session status: {result.status}\nActor final summary:\n{summary or '(none)'}",
+                max_turns=MAX_CONSOLIDATION_TURNS)
+            (workspace.parent / "consolidation-result.json").write_text(json.dumps(
+                dict(status=c_result.status, usage=c_result.usage, text=c_result.text), indent=2))
+            print("Consolidator ended:", c_result.status, "usage:", c_result.usage, flush=True)
     finally:
-        os.environ.pop("RHO_AGENT_API_KEY", None)
-    # The caps stop the run without warning, so the actor is told what they are.
-    (workspace / "session.json").write_text(json.dumps(dict(
-        deadline_unix=time.time() + MAX_WALL_MINUTES * 60, max_model_calls=MAX_TURNS,
-        max_cost_usd=MAX_COST_USD)))
-    carried = ("work/ holds the library earlier sessions saved; read it before you act. "
-               if any((workspace / "work").iterdir()) else "")
-    starts = ("each with the garment laid out somewhere else" if os.environ.get("LAUNDRY_STARTS") == "varied"
-              else "from the same start")
-    result = await session.run(
-        "Read TASK.md and fold the garment. This is a practice session with several "
-        f"episodes, {starts}; r.spec() says how many. " + carried +
-        f"You have at most {MAX_WALL_MINUTES} minutes, {MAX_TURNS} model calls and "
-        f"${MAX_COST_USD} of model spend. The session stops without warning at whichever "
-        "comes first, so save anything worth keeping to work/ as you go.",
-        max_turns=MAX_TURNS)
-    (workspace.parent / "agent-result.json").write_text(json.dumps(
-        dict(status=result.status, usage=result.usage, text=result.text), indent=2))
-    print("Actor ended:", result.status, "usage:", result.usage, flush=True)
+        api_key = ""
 
 
 if __name__ == "__main__":

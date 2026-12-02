@@ -32,15 +32,22 @@ def main():
     parser.add_argument("--start-pose", type=float, nargs=6, metavar="N",
                         help="garment start for every episode: x y z roll pitch yaw")
     parser.add_argument("--starts", type=Path,
-                        help="JSON list of garment starts, one episode from each in order")
-    parser.add_argument("--episodes", type=int, default=4, help="ignored with --starts")
+                        help="JSON list of garment starts, visited in order with optional per-start retries")
+    parser.add_argument("--episodes", type=int, default=None,
+                        help="total episodes (defaults to len(--starts), or 4 without --starts)")
+    parser.add_argument("--max-attempts-per-start", type=int, default=3,
+                        help="max attempts on one start before advancing when --starts is used")
     parser.add_argument("--model", default="gpt-6.2-sol", choices=["gpt-6.2-sol", "gpt-6.2-astra"])
+    parser.add_argument("--reasoning-effort", default="medium", choices=["low", "medium", "high"])
+    parser.add_argument("--no-consolidate", action="store_true",
+                        help="skip the post-episode work/ consolidation turn")
     parser.add_argument("--max-cost", type=float, default=8, help="model spend cap in USD")
     args = parser.parse_args()
     poses = [args.start_pose] if args.start_pose else []
     if args.starts:
         poses = [entry["pose"] for entry in json.loads(args.starts.read_text())]
-        args.episodes = len(poses)
+    if args.episodes is None:
+        args.episodes = len(poses) if args.starts else 4
     if any(len(pose) != 6 for pose in poses):
         parser.error("every start is six numbers")
     if args.prior_work and not args.prior_work.is_dir():
@@ -76,7 +83,11 @@ def main():
         task.workdir = str(stage)
         task.update_envs({"LAUNDRY_GARMENT": args.garment, "LAUNDRY_KIND": args.kind,
                           "LAUNDRY_POSE": " ".join(repr(float(x)) for pose in poses for x in pose) or "seed",
-                          "LAUNDRY_EPISODES": str(args.episodes), "LAUNDRY_MODEL": args.model,
+                          "LAUNDRY_EPISODES": str(args.episodes),
+                          "LAUNDRY_MAX_ATTEMPTS_PER_START": str(args.max_attempts_per_start),
+                          "LAUNDRY_MODEL": args.model,
+                          "LAUNDRY_REASONING_EFFORT": args.reasoning_effort,
+                          "LAUNDRY_CONSOLIDATE": "0" if args.no_consolidate else "1",
                           "LAUNDRY_MAX_COST": repr(args.max_cost)})
         task.update_secrets({"RHO_AGENT_API_KEY": key})
         # The VM stops when idle. A stopped VM can restart only in its own zone,

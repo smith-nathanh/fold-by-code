@@ -22,7 +22,7 @@ fi
 # submit-practice.py --prior-work stages an earlier session's work/ folder here.
 if [[ $(cat job-mode) == practice-prior-work ]]; then
   bash scripts/prepare-actor.sh "$actor_dir/workspace" prior-work
-  (cd prior-work && find . -type f | sort | xargs sha256sum) > "$out/prior-work.sha256"
+  (cd prior-work && find . -path './.git' -prune -o -type f -print | sort | xargs -r sha256sum) > "$out/prior-work.sha256"
 else
   bash scripts/prepare-actor.sh "$actor_dir/workspace"
 fi
@@ -48,14 +48,14 @@ if [[ ${LAUNDRY_POSE:-seed} != seed ]]; then
   read -r -a pose <<< "--pose $LAUNDRY_POSE"
   if (( ${#pose[@]} > 7 )); then starts=varied; fi
 fi
-uv run --locked python -m laundry_robot.bridge --garment "${LAUNDRY_GARMENT:-Top_Long_Seen_0}" --kind "${LAUNDRY_KIND:-top_long}" --seed 0 --budget 1500 --episodes "${LAUNDRY_EPISODES:-4}" ${pose[@]+"${pose[@]}"} --frames "$out/frames" --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
+uv run --locked python -m laundry_robot.bridge --garment "${LAUNDRY_GARMENT:-Top_Long_Seen_0}" --kind "${LAUNDRY_KIND:-top_long}" --seed 0 --budget 1500 --episodes "${LAUNDRY_EPISODES:-4}" --max-attempts-per-start "${LAUNDRY_MAX_ATTEMPTS_PER_START:-3}" ${pose[@]+"${pose[@]}"} --frames "$out/frames" --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
 bridge=$!
 sim=""
 cleanup() {
   if [[ -n "$sim" ]]; then kill "$sim" 2>/dev/null || true; fi
   kill "$bridge" 2>/dev/null || true
   sudo cp -a "$actor_dir/workspace/work" "$out/work" 2>/dev/null || true
-  for f in sessions agent-result.json; do
+  for f in sessions agent-result.json consolidation-result.json; do
     if sudo test -e "$actor_dir/$f"; then sudo cp -a "$actor_dir/$f" "$out/"; fi
   done
   sudo chown -R "$(id -u):$(id -g)" "$out"
@@ -65,8 +65,19 @@ for i in {1..90}; do
   [[ -s "$out/episode.jsonl.sim-url" ]] && break
   sleep 1
 done
-bash scripts/run-agent-sim.sh "$out/episode.jsonl.sim-url" > "$out/sim.log" 2>&1 &
+sim_url=$(cat "$out/episode.jsonl.sim-url")
+(
+  child=""
+  trap 'if [[ -n "$child" ]]; then kill "$child" 2>/dev/null || true; fi' TERM INT
+  rc=0
+  bash scripts/run-agent-sim.sh "$out/episode.jsonl.sim-url" > "$out/sim.log" 2>&1 &
+  child=$!
+  wait "$child" || rc=$?
+  # Tell the bridge immediately if the simulator crashes or exits so the actor
+  # is never left hanging with stale episodes_left.
+  python3 -c 'import json, sys; from urllib.request import Request, urlopen; urlopen(Request(sys.argv[1] + "/sim_exited", json.dumps({"reason": "simulator_exited" if sys.argv[2] == "0" else f"simulator_exited_{sys.argv[2]}"}).encode(), {"Content-Type": "application/json"}), timeout=5)' "$sim_url" "$rc" 2>/dev/null || true
+) &
 sim=$!
 # Use the actor's own uid; no cloud keys in its environment. Only that uid can
 # enter the workspace. The two paths are ones the trial must find unreadable.
-printf '%s\n' "$key" | timeout 165m sudo -u laundryactor -H env -i -C "$actor_dir/workspace" LAUNDRY_MODEL="${LAUNDRY_MODEL:-gpt-6.2-sol}" LAUNDRY_MAX_COST="${LAUNDRY_MAX_COST:-8}" LAUNDRY_STARTS="$starts" HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/bin:/bin" "$actor_dir/venv/bin/python" run_trial.py "$out" "$root"
+printf '%s\n' "$key" | timeout 165m sudo -u laundryactor -H env -i -C "$actor_dir/workspace" LAUNDRY_MODEL="${LAUNDRY_MODEL:-gpt-6.2-sol}" LAUNDRY_MAX_COST="${LAUNDRY_MAX_COST:-8}" LAUNDRY_STARTS="$starts" LAUNDRY_REASONING_EFFORT="${LAUNDRY_REASONING_EFFORT:-medium}" LAUNDRY_CONSOLIDATE="${LAUNDRY_CONSOLIDATE:-1}" HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/bin:/bin" "$actor_dir/venv/bin/python" run_trial.py "$out" "$root"

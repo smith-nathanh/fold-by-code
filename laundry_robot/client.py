@@ -26,15 +26,19 @@ class Robot:
         """Current paused frame, with each gripper's modelled pose and the time left."""
         return self._annotate(self._post("/actor/observe", {}))
 
-    def reset(self):
-        """Abandon this episode and start the next from the same garment start.
+    def reset(self, same_start=False):
+        """Abandon this episode and start the next.
 
+        When starts vary across episodes, reset() advances to the next start and
+        reset(same_start=True) retries the current start (up to the per-start
+        attempt cap, and never after a fold has succeeded on that start).
         Returns the new episode's first frame. Raises if no episodes are left.
         """
-        return self._annotate(self._post("/actor/reset", {}))
+        body = {"same_start": True} if same_start else {}
+        return self._annotate(self._post("/actor/reset", body))
 
     def _annotate(self, obs):
-        if not obs.get("done"):
+        if obs.get("joints"):
             if obs.get("effort"):
                 obs["gripper_load"] = {"left": obs["effort"][5], "right": obs["effort"][11]}
             obs["grippers"] = {arm: self.fk(obs["joints"], arm)["position"]
@@ -44,10 +48,10 @@ class Robot:
                                          for arm in ("left", "right")}
             except RuntimeError:
                 pass  # no scene calibration from this simulator
-            session = Path(__file__).resolve().parent.parent / "session.json"
-            if session.exists():
-                deadline = json.loads(session.read_text())["deadline_unix"]
-                obs["session_seconds_left"] = round(deadline - time.time(), 1)
+        session = Path(__file__).resolve().parent.parent / "session.json"
+        if session.exists():
+            deadline = json.loads(session.read_text())["deadline_unix"]
+            obs["session_seconds_left"] = round(deadline - time.time(), 1)
         return obs
 
     def spec(self):
@@ -178,14 +182,21 @@ class Robot:
         return joint_path(start, end, steps, ease)
 
     @staticmethod
-    def cartesian_path(joints, goals, steps, ease=True, tilt=None, roll=None):
+    def cartesian_path(joints, goals, steps, ease=True, tilt=None, roll=None, gripper=None):
         """Rows moving grippers in straight lines, e.g. goals={"left": [x, y, z]}.
 
-        tilt and roll are held at every row: one number for all arms moved, or a
-        dict by arm. Planning takes about 25 ms per row and arm when tilt is held.
+        tilt, roll and gripper may each be a number (held constant), a (start, end)
+        pair interpolated smoothly along the path (with None meaning the starting
+        value), or a dict by arm.
         """
         from .kinematics import cartesian_path
-        return cartesian_path(joints, goals, steps, ease, tilt, roll)
+        return cartesian_path(joints, goals, steps, ease, tilt, roll, gripper)
+
+    @staticmethod
+    def rgb(obs, camera):
+        """Decode a camera frame from obs into a (H, W, 3) uint8 numpy array."""
+        from .png import decode_rgb
+        return decode_rgb(obs["images"][camera])
 
     @staticmethod
     def photo(obs, camera, path):

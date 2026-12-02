@@ -5,6 +5,17 @@ import struct
 import zlib
 
 
+def decode_rgb(image):
+    """Decode a simulator RGB/RGBA camera dict into a (H, W, C) uint8 numpy array."""
+    import numpy as np
+
+    h, w, channels = image["shape"]
+    raw = base64.b64decode(image["base64"], validate=True)
+    if image["dtype"] != "uint8" or channels not in (3, 4) or len(raw) != h * w * channels:
+        raise ValueError("expected a packed uint8 RGB or RGBA image")
+    return np.frombuffer(raw, dtype=np.uint8).reshape((h, w, channels)).copy()
+
+
 def write_png(image, path, level=6):
     h, w, channels = image["shape"]
     raw = base64.b64decode(image["base64"], validate=True)
