@@ -19,10 +19,12 @@ if ! command -v bwrap >/dev/null; then
   sudo apt-get update -qq
   sudo apt-get install -y bubblewrap
 fi
-# submit-practice.py --prior-work stages an earlier session's work/ folder here.
+# submit-practice.py --prior-work stages an earlier session's work/ archive here.
 if [[ $(cat job-mode) == practice-prior-work ]]; then
-  bash scripts/prepare-actor.sh "$actor_dir/workspace" prior-work
-  (cd prior-work && find . -path './.git' -prune -o -type f -print | sort | xargs -r sha256sum) > "$out/prior-work.sha256"
+  tar -xf prior-work.tar -C "$actor_dir"
+  bash scripts/prepare-actor.sh "$actor_dir/workspace" "$actor_dir/prior-work"
+  (cd "$actor_dir/prior-work" && find . -path './.git' -prune -o -type f -print | sort | xargs -r sha256sum) > "$out/prior-work.sha256"
+  rm -rf "$actor_dir/prior-work"
 else
   bash scripts/prepare-actor.sh "$actor_dir/workspace"
 fi

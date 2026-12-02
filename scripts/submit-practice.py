@@ -73,7 +73,10 @@ def main():
         # and the job script ignores staged files the mode does not name.
         mode = "practice"
         if args.prior_work:
-            shutil.copytree(args.prior_work, stage / "prior-work")
+            # Archive prior-work into a tar so SkyPilot's workdir sync preserves
+            # work/.git (and avoids merging with files from earlier jobs on the VM).
+            with tarfile.open(stage / "prior-work.tar", "w") as tar:
+                tar.add(args.prior_work, arcname="prior-work")
             mode = "practice-prior-work"
         if args.debug_session:
             mode = "debug"

@@ -10,7 +10,7 @@ Wait for Nathan's go-ahead before launching cloud jobs.
 
 | | |
 |---|---|
-| Status | Designed, not yet run |
+| Status | Ran on 2026-12-02 UTC (commit `1913631`, Job 12). **0 of 8 starts folded under the 600-step budget** across 16 episodes (13 resets, 2 `simulator_unstable`, 1 `budget`). See [Result](#result) |
 | Controller | rho-agent (pinned `d8c4176`) with `gpt-6.2-sol`, medium reasoning, plus post-episode consolidation (same as E005) |
 | Run | One optimization session on `Pant_Short_Seen_0`: the same 8 practice starts (`starts/pant_short_seen_0-practice.json`), **16 episodes of 600 actions**, up to 3 attempts per start (`same_start=True`) |
 | Starts with | Frozen `work/` from E005 (`results/laundry-practice-20261202T0320Z-job-11/practice-20261202T032419Z/work/`, commit `2bf8865`), including Git history, 7 silhouette fixtures, and 10 offline unit tests |
@@ -67,6 +67,48 @@ Rather than adding a one-off prompt override, the real evaluation bar now lives 
 
 - **`TASK.md` & `scripts/practice-agent.py`:** Permanently state the 600-step, 1-episode, autonomous evaluation bar and direct sessions inheriting `work/` to diagnose and close gaps in step count, first-try reliability, and autonomy.
 - **`--budget` option** (default `1500`) in `scripts/submit-practice.py`, `sky/lehome-practice.yaml`, and `scripts/run-practice.sh` (previously hardcoded to `--budget 1500` in `run-practice.sh`).
+
+## Result
+
+2026-12-02 UTC, code at `1913631` (SkyPilot Job 12). Results, logs, `work/` (`7ef3a0b`), and 16 replay videos (`replay-episode-0.mp4` .. `replay-episode-15.mp4`) are in `results/laundry-practice-20261202T1532Z-job-12/practice-20261202T153450Z/`.
+
+| | E005 (1,500-step budget) | E006 (600-step budget, inherited E005 `work/`) |
+|---|---|---|
+| Distinct starts folded | **8 / 8** | **0 / 8** |
+| Episodes where 1 of 2 close conditions passed | 11 / 13 | 10 / 16 (waistband on 8, leg hems on 2; never both) |
+| Closest near-miss | — | Start 3 (ep 8): waistband `0.24`, leg hems `1.10` |
+| `simulator_unstable` endings | 0 / 13 | 2 / 16 (ep 11 at step 113, ep 13 at step 435) |
+| Total actions | 14,236 (13 episodes) | 7,764 (16 episodes) |
+| Spend & wall time | $3.96 actor + $0.16 consolidator ($4.12, ~66 min) | **$3.09 actor + $0.14 consolidator ($3.23, ~35 min)** |
+| Offline tests in `work/` | 10 passing | **20 passing** |
+
+### Episode-by-episode breakdown
+
+| Ep | Start (Demo) | Att | Outcome | Steps | Min distances (waist, legs) | Conditions met |
+|---:|---|---:|---|---:|---|---|
+| 0 | 0 (demo 1) | 0 | reset | 535 | 1.53, **0.83** | Leg hems |
+| 1 | 0 (demo 1) | 1 | reset | 199 | 1.68, 1.65 | Neither |
+| 2 | 0 (demo 1) | 2 | reset | 581 | **0.69**, 1.62 | Waistband |
+| 3 | 1 (demo 2) | 0 | reset | 438 | 1.41, 1.27 | Neither |
+| 4 | 1 (demo 2) | 1 | reset | 504 | 1.56, 1.41 | Neither |
+| 5 | 1 (demo 2) | 2 | reset | 588 | **0.37**, 1.29 | Waistband |
+| 6 | 2 (demo 4) | 0 | reset | 581 | **0.26**, 1.28 | Waistband |
+| 7 | 2 (demo 4) | 1 | reset | 599 | 1.60, **0.84** | Leg hems |
+| 8 | 3 (demo 5) | 0 | reset | 581 | **0.24**, 1.10 | Waistband (legs 0.10 away) |
+| 9 | 3 (demo 5) | 1 | reset | 581 | **0.21**, 1.54 | Waistband |
+| 10 | 4 (demo 6) | 0 | reset | 438 | 1.51, 1.51 | Neither |
+| 11 | 4 (demo 6) | 1 | `simulator_unstable` | 113 | 1.68, 1.62 | Neither |
+| 12 | 5 (demo 7) | 0 | reset | 438 | 1.36, 1.38 | Neither |
+| 13 | 5 (demo 7) | 1 | `simulator_unstable` | 435 | **0.38**, 1.53 | Waistband |
+| 14 | 6 (demo 8) | 0 | reset | 597 | **0.70**, 1.55 | Waistband |
+| 15 | 7 (demo 9) | 0 | budget | 600 | **0.62**, 1.59 | Waistband |
+
+### Diagnosis: why 0/8 folded
+
+1. **The 600-step cap exposed E005's hidden bottleneck (cuff retention on automatic first picks).** In E005, automatic first-pass grasps *also* routinely dropped or missed the cuff—E005 reached 8/8 only because 1,500 steps allowed 2–3 slow repair rounds (719–1,409 steps). In E006, the waistband folded cleanly on **7 of 8 starts** (`0.21–0.70`), but the distal cuff slipped mid-arc almost every time, leaving room for at most one rushed repair inside 600 steps.
+2. **Aggressive compression caused slips and instability.** Agent 2 immediately wrote a new `--compact` 289-step fold pipeline (`shorts_policy.py` + `relief.py`, `289` initial + `292` repair = `581` steps) and spent all 16 episodes iterating on it instead of reproducing a working fold first and speeding it up incrementally. Faster/shallower bare-table repairs also triggered the 2 `simulator_unstable` episodes (0 occurred in E005).
+3. **Why E006's `work/` is still informative:** The agent cleanly preserved E005's modules, added depth-relief ledge detection (`relief.py`) and preflighted `shorts_policy.py`, expanded offline tests from 10 to 20, and diagnosed the core physics failure accurately in `work/README.md`: a vertical test-lift depth count is not proof of a clamp that survives lateral transport tension.
+4. **Harness note found on the way:** SkyPilot's `workdir` sync excludes `.git/` directories by default, so `prior-work/.git` from E005 was stripped before reaching the VM (E006 saw all inherited files and `README.md`, but `git -C work log` started fresh at `Snapshot inherited work`). Archiving `prior-work` as a tarball in `scripts/submit-practice.py` (like `rho-source.tar`) will preserve full multi-session Git history going forward.
 
 ## Launch command
 
