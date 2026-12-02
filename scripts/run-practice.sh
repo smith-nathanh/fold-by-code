@@ -2,9 +2,9 @@
 # Run on the prepared simulator VM. SkyPilot injects one process-scoped secret.
 set -euo pipefail
 set +x
-: "${RHO_AGENT_API_KEY:?missing OpenAI credential}"
+: "${RHO_AGENT_API_KEY:?missing model API credential}"
 key=$RHO_AGENT_API_KEY
-unset RHO_AGENT_API_KEY OPENAI_API_KEY RHO_AGENT_BASE_URL
+unset RHO_AGENT_API_KEY OPENAI_API_KEY ANTHROPIC_API_KEY RHO_AGENT_BASE_URL RHO_AGENT_API
 umask 077
 export PATH="$HOME/.local/bin:$PATH"
 root=$PWD
@@ -34,7 +34,7 @@ tar -xf rho-source.tar -C "$actor_dir"
 export UV_PYTHON_INSTALL_DIR="$actor_dir/python" UV_LINK_MODE=copy
 uv python install 3.11
 uv venv --python "$(uv python find --managed-python 3.11)" "$actor_dir/venv"
-uv pip install --python "$actor_dir/venv/bin/python" "$actor_dir/rho-src" numpy pillow
+uv pip install --python "$actor_dir/venv/bin/python" "$actor_dir/rho-src[anthropic]" numpy pillow
 sudo chown -R laundryactor:laundryactor "$actor_dir"
 # The actor needs the bridge and the model API. Keep it away from the cloud
 # metadata service, which hands out this VM's credentials, and from every other

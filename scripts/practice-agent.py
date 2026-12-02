@@ -18,12 +18,11 @@ MAX_COST_USD = float(os.environ.get("LAUNDRY_MAX_COST", 8))
 MAX_WALL_MINUTES = 150
 MAX_TURNS = 500
 MAX_CONSOLIDATION_TURNS = 25
-CONSOLIDATION_MAX_COST_USD = 1.5
+CONSOLIDATION_MAX_COST_USD = 2.0
 CONSOLIDATION_MAX_WALL_SECONDS = 15 * 60
-# USD per million tokens: input, cached input, output. The pinned rho-agent has
-# no table entry for these models. Sol's are from LiteLLM's list; Astra's are
-# from third-party price lists. Both double above 272K input tokens, which
-# compact_at_tokens below keeps the session under.
+# USD per million tokens: input, cached input, output. Used for OpenAI models
+# absent from rho-agent's openai_prices.json (Anthropic models like
+# claude-fable-5-2 are priced directly from rho-agent's anthropic_prices.json).
 PRICES = {"gpt-6.2-sol": ("2", "0.1", "10"), "gpt-6.2-astra": ("8", "0.4", "40")}
 
 PREFLIGHT = """
@@ -58,11 +57,14 @@ async def main():
     store = workspace.parent / "sessions"
     store.mkdir(mode=0o700)
     model = os.environ.get("LAUNDRY_MODEL", "gpt-6.2-sol")
-    price = PRICES[model]
-    os.environ.update(RHO_AGENT_PRICE_INPUT=price[0], RHO_AGENT_PRICE_CACHED_INPUT=price[1],
-                      RHO_AGENT_PRICE_OUTPUT=price[2])
+    is_anthropic = model.startswith("claude-")
+    base_url = "https://api.anthropic.com" if is_anthropic else "https://api.openai.com/v1"
+    if model in PRICES:
+        price = PRICES[model]
+        os.environ.update(RHO_AGENT_PRICE_INPUT=price[0], RHO_AGENT_PRICE_CACHED_INPUT=price[1],
+                          RHO_AGENT_PRICE_OUTPUT=price[2])
     if not can_price(model, prices_from_env()):
-        raise RuntimeError("Missing model price for cost accounting")
+        raise RuntimeError(f"Missing model price for cost accounting: {model}")
     access = Access(deny_read=Access().deny_read + (str(store),))
     sandbox = create_sandbox(access, workspace)
     # Before any inference, check from inside the actor's own OS sandbox that the
@@ -78,7 +80,7 @@ async def main():
     if reasoning_effort not in ("low", "medium", "high"):
         raise RuntimeError(f"Unsupported reasoning effort: {reasoning_effort}")
     deadline = time.time() + MAX_WALL_MINUTES * 60
-    config = AgentConfig(model=model, base_url="https://api.openai.com/v1",
+    config = AgentConfig(model=model, base_url=base_url,
                          system_prompt="You are controlling a simulated two-arm robot. Work from the terminal and inspect camera images with view_image.",
                          working_dir=str(workspace), access=access,
                          tools=["bash", "view_image"], reasoning_effort=reasoning_effort,
@@ -86,7 +88,7 @@ async def main():
                          max_call_seconds=120, compact_at_tokens=240_000)
     api_key = sys.stdin.readline().strip()
     if not api_key:
-        raise RuntimeError("OpenAI credential missing")
+        raise RuntimeError("Model API credential missing")
 
     def create_session(cfg):
         os.environ["RHO_AGENT_API_KEY"] = api_key
@@ -145,7 +147,7 @@ async def main():
         if (os.environ.get("LAUNDRY_CONSOLIDATE", "1") != "0"
                 and remaining_cost >= 0.25 and remaining_wall >= 180):
             consolidate_cfg = AgentConfig(
-                model=model, base_url="https://api.openai.com/v1",
+                model=model, base_url=base_url,
                 system_prompt="You are curating the persistent robot folding library in work/ for the next session. Do not call the robot simulator.",
                 working_dir=str(workspace), access=access,
                 tools=["bash"], reasoning_effort=reasoning_effort,

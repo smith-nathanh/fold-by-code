@@ -39,7 +39,8 @@ def main():
                         help="action budget per episode")
     parser.add_argument("--max-attempts-per-start", type=int, default=3,
                         help="max attempts on one start before advancing when --starts is used")
-    parser.add_argument("--model", default="gpt-6.2-sol", choices=["gpt-6.2-sol", "gpt-6.2-astra"])
+    parser.add_argument("--model", default="gpt-6.2-sol",
+                        choices=["gpt-6.2-sol", "gpt-6.2-astra", "claude-fable-5-2"])
     parser.add_argument("--reasoning-effort", default="medium", choices=["low", "medium", "high"])
     parser.add_argument("--no-consolidate", action="store_true",
                         help="skip the post-episode work/ consolidation turn")
@@ -56,9 +57,10 @@ def main():
         parser.error(f"{args.prior_work} is not a folder")
     repo = Path(__file__).resolve().parents[1]
     rho = Path.home() / "proj/rho-agent"
-    key = dotenv_values(rho / ".env", interpolate=False)["OPENAI_API_KEY"]
+    key_name = "ANTHROPIC_API_KEY" if args.model.startswith("claude-") else "OPENAI_API_KEY"
+    key = dotenv_values(rho / ".env", interpolate=False).get(key_name)
     if not key:
-        raise RuntimeError("OpenAI credential missing")
+        raise RuntimeError(f"{key_name} missing in {rho / '.env'}")
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp) / "stage"
         stage.mkdir()
@@ -67,7 +69,7 @@ def main():
         with tarfile.open(bundle) as tar:
             tar.extractall(stage, filter="data")
         archive(rho, stage / "rho-source.tar", [
-            "--prefix=rho-src/", "d8c4176f39844b637f874bee3952f61825bb5c36",
+            "--prefix=rho-src/", "4640915e37d371247dd8b153d61653c30dfba604",
             "rho_agent", "pyproject.toml", "README.md", "LICENSE"])
         # The VM keeps files from earlier jobs, so every job states its mode here
         # and the job script ignores staged files the mode does not name.
