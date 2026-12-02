@@ -31,6 +31,7 @@ envs:
   LAUNDRY_KIND: top_long
   # "seed" for the start the seed draws, or six numbers from --start-pose.
   LAUNDRY_POSE: seed
+  LAUNDRY_BUDGET: "1500"
   LAUNDRY_EPISODES: "4"
   LAUNDRY_MAX_ATTEMPTS_PER_START: "3"
   LAUNDRY_MODEL: gpt-6.2-sol

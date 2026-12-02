@@ -104,7 +104,10 @@ async def main():
         carried_files = [p for p in (workspace / "work").iterdir()
                          if p.name not in (".git", ".gitignore")]
         carried = ("work/ holds the library earlier sessions saved (with git history); "
-                   "read it and check `git -C work log --oneline -n 10` before you act. "
+                   "read work/README.md and `git -C work log --oneline -n 10` before you act, "
+                   "identify where the current library falls short (step count, first-try reliability, "
+                   "autonomy without manual pixel picks, or new starts/garments), and refactor, "
+                   "speed up, or extend it cleanly. "
                    if carried_files else "")
         varied = os.environ.get("LAUNDRY_STARTS") == "varied"
         if varied:

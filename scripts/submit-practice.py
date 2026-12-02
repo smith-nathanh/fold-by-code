@@ -35,6 +35,8 @@ def main():
                         help="JSON list of garment starts, visited in order with optional per-start retries")
     parser.add_argument("--episodes", type=int, default=None,
                         help="total episodes (defaults to len(--starts), or 4 without --starts)")
+    parser.add_argument("--budget", type=int, default=1500,
+                        help="action budget per episode")
     parser.add_argument("--max-attempts-per-start", type=int, default=3,
                         help="max attempts on one start before advancing when --starts is used")
     parser.add_argument("--model", default="gpt-6.2-sol", choices=["gpt-6.2-sol", "gpt-6.2-astra"])
@@ -83,6 +85,7 @@ def main():
         task.workdir = str(stage)
         task.update_envs({"LAUNDRY_GARMENT": args.garment, "LAUNDRY_KIND": args.kind,
                           "LAUNDRY_POSE": " ".join(repr(float(x)) for pose in poses for x in pose) or "seed",
+                          "LAUNDRY_BUDGET": str(args.budget),
                           "LAUNDRY_EPISODES": str(args.episodes),
                           "LAUNDRY_MAX_ATTEMPTS_PER_START": str(args.max_attempts_per_start),
                           "LAUNDRY_MODEL": args.model,

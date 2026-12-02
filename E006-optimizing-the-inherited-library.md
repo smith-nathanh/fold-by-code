@@ -1,0 +1,79 @@
+# E006: optimizing the inherited library under 600 steps
+
+[E005](E005-a-library-across-starts.md) proved a single coding-agent session can fold all 8 distinct practice starts of `Pant_Short_Seen_0` and leave a clean, camera-driven, offline-tested library in `work/` (`2bf8865`). However, E005 ran with a 1,500-step budget: only **1 of 8** starts folded under LeHome's 600-step policy cap (start 3 at 269 steps), only **4 of 8** folded on the first attempt, and only **1 of 8** (start 5) ran fully automatically without the agent manually picking pixels or triggering custom repairs.
+
+Before spending evaluation runs on held-out starts with a library we already know exceeds 600 steps, **E006 runs one second-generation optimization round**. A fresh agent inherits E005's Git-backed `work/` repo and is tasked with making the library fast, reliable on attempt 1, and autonomous under a hard **600-step per-episode budget**.
+
+Can a second agent inheriting E005's `work/` repo refactor, speed up, and harden it—using only the same 8 practice starts—so it folds across starts reliably on the first try and under 600 steps?
+
+Wait for Nathan's go-ahead before launching cloud jobs.
+
+| | |
+|---|---|
+| Status | Designed, not yet run |
+| Controller | rho-agent (pinned `d8c4176`) with `gpt-6.2-sol`, medium reasoning, plus post-episode consolidation (same as E005) |
+| Run | One optimization session on `Pant_Short_Seen_0`: the same 8 practice starts (`starts/pant_short_seen_0-practice.json`), **16 episodes of 600 actions**, up to 3 attempts per start (`same_start=True`) |
+| Starts with | Frozen `work/` from E005 (`results/laundry-practice-20261202T0320Z-job-11/practice-20261202T032419Z/work/`, commit `2bf8865`), including Git history, 7 silhouette fixtures, and 10 offline unit tests |
+| Limits | $8 of model spend, 150 minutes, 500 model calls |
+
+## Why optimize before held-out evaluation
+
+1. **Tests multi-generation inheritance directly.** E004b failed because E004 saved a recording. E005 produced a genuine software repo with Git history, fixtures, and unit tests. E006 is the first real test of whether Agent 2 can pick up Agent 1's codebase, diagnose its bottlenecks, and leave a measurably stronger library without regressing.
+2. **Matches LeHome's 600-step headline budget.** Organizer demonstrations fold shorts in 128–216 steps, and E005 episode 7 already folded start 3 in **269 steps** (162 approach/scoop + 37 test lift + 70 arc). Setting the hard episode cap to **600 steps** gives more than 2× headroom for a clean pass plus a quick recovery, while forcing the agent to eliminate the slow 1,100–1,400-step multi-repair loops rather than relying on a 1,500-step cushion.
+3. **Faster and cheaper wall time.** Even 16 full 600-step episodes cap total actions at 9,600 (fewer than E005's 14,236 actions across 13 episodes), keeping expected cost around $3–5 and wall time under ~60 minutes.
+4. **Zero evaluation leakage.** E006 practices exclusively on the same 8 practice starts (`starts/pant_short_seen_0-practice.json`, demos 1, 2, 4–9). All held-out starts (`starts/pant_short_seen_0-held-out.json`, especially untouched demos 11–19), all other `*_Seen_*` garments, and all 8 public `*_Unseen_*` garments remain completely untouched.
+
+## What changes from E005
+
+| | E005 | E006 |
+|---|---|---|
+| Starting `work/` | Empty Git repo | E005's `work/` repo (`2bf8865`, 10 commits, 7 fixtures, 10 offline tests) |
+| Action budget per episode | 1,500 | **600** (LeHome policy cap) |
+| Episodes | 14 (max 3 attempts/start) | 16 (max 3 attempts/start) |
+| Session objective | Fold across starts and build a library from scratch | Optimize the inherited library for **first-try, autonomous folds under 600 steps** across all 8 starts |
+| Model, reasoning, client, scorer | `gpt-6.2-sol`, medium, same client & bridge | Unchanged |
+
+Holding the model, starts, client, and scorer fixed isolates the effect of second-generation inheritance plus the 600-step optimization objective.
+
+## What the agent is told
+
+Rather than adding a one-off prompt override, the real evaluation bar now lives permanently in [TASK.md](TASK.md) (and the standard inherited-library kickoff in `scripts/practice-agent.py`), so every future session knows the target from turn 1:
+
+- **Final evaluation bar in `TASK.md`:** Unseen starts and garments are evaluated with **1 episode per garment (no resets) and a 600-step budget**, so methods should aim for reliable, **first-try autonomous folds well under 600 steps (ideally 200–450 steps)** without relying on manual pixel-picking.
+- **Inherited-library framing in `practice-agent.py`:** Tells the agent to read `work/README.md` and `git -C work log`, identify where the current library falls short (step count, first-try reliability, autonomy without manual pixel picks, or new starts/garments), and refactor, speed up, or extend it cleanly.
+- Combined with `--budget 600` (`r.spec()["action_budget"] == 600`) and E005's honest `work/README.md` (which reports 719–1,409 steps and 7/8 manual overrides), the optimization goal is completely self-evident without custom per-experiment prompting.
+
+## What to measure against E005
+
+| Metric | E005 baseline (`1,500`-step budget) | What E006 should improve |
+|---|---|---|
+| Distinct starts folded (out of 8) | 8/8 | Maintain 8/8 under 600 steps |
+| Starts folded in **≤600 steps** | **1/8** (start 3 at 269) | **≥6/8** (target 8/8) |
+| **First-try** folds (attempt 0, no retry) | **4/8** (starts 0, 4, 5, 6) | **≥6/8** |
+| **Fully autonomous** folds (no manual `--edge`/`--land` overrides) | **1/8** (start 5) | **≥5/8** |
+| Median steps on successful folds | 1,109 | **<450** |
+| Simulator instability (`simulator_unstable`) | 0 / 13 episodes | 0 |
+| Offline regression tests in `work/tests/` | 10 passing | All passing, covering new changes |
+
+## What each outcome says (and next gate)
+
+| Outcome | Meaning | Next step |
+|---|---|---|
+| **≥6/8 starts folded ≤600 steps**, mostly first-try and autonomous | Multi-generation optimization works; the library is fast enough for LeHome's real budget | Freeze E006 `work/` and run **E006a: Held-out shorts evaluation** — fresh 1-episode, 600-step, `--no-consolidate` sessions on untouched `starts/pant_short_seen_0-held-out.json` (demos 11–19) paired against an empty-`work/` control |
+| **Folds ≤600 steps, but still needs manual pixel picking or retries** | Speed is fixed, automatic edge selection/grasp robustness is still the bottleneck | Run the held-out check to measure agent-in-the-loop transfer vs. empty `work/`, and consider `reasoning_effort=high` or `gpt-6.2-astra` for an autonomy-focused pass |
+| **Few starts fold under 600 steps, or regression vs. E005** | 600 steps leaves too little room to debug, or Agent 2 broke working E005 primitives | Inspect `git -C work diff 2bf8865..HEAD` and episode replays to separate planning speed vs. grasp-slip regressions before spending on held-out eval |
+
+## Harness changes for E006
+
+- **`TASK.md` & `scripts/practice-agent.py`:** Permanently state the 600-step, 1-episode, autonomous evaluation bar and direct sessions inheriting `work/` to diagnose and close gaps in step count, first-try reliability, and autonomy.
+- **`--budget` option** (default `1500`) in `scripts/submit-practice.py`, `sky/lehome-practice.yaml`, and `scripts/run-practice.sh` (previously hardcoded to `--budget 1500` in `run-practice.sh`).
+
+## Launch command
+
+```bash
+~/.local/share/uv/tools/skypilot/bin/python scripts/submit-practice.py \
+  --garment Pant_Short_Seen_0 --kind pant_short \
+  --starts starts/pant_short_seen_0-practice.json \
+  --episodes 16 --max-attempts-per-start 3 --budget 600 \
+  --prior-work results/laundry-practice-20261202T0320Z-job-11/practice-20261202T032419Z/work
+```
