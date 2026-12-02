@@ -15,44 +15,6 @@ export UV_PYTHON_INSTALL_DIR="$actor_dir/python" UV_LINK_MODE=copy
 uv python install 3.11
 uv venv --python "$(uv python find --managed-python 3.11)" "$actor_dir/venv"
 uv pip install --python "$actor_dir/venv/bin/python" numpy pillow
-sudo chown -R laundryactor:laundryactor "$actor_dir"
-pose=()
-if [[ ${LAUNDRY_POSE:-seed} != seed ]]; then
-  read -r -a pose <<< "--pose $LAUNDRY_POSE"
-fi
-episodes="${LAUNDRY_EPISODES:-1}"
-budget="${LAUNDRY_BUDGET:-600}"
-module="${LAUNDRY_EVAL_MODULE:?missing LAUNDRY_EVAL_MODULE}"
-uv run --locked python -m laundry_robot.bridge \
-  --garment "${LAUNDRY_GARMENT:-Pant_Short_Seen_0}" --kind "${LAUNDRY_KIND:-pant_short}" \
-  --seed 0 --budget "$budget" --episodes "$episodes" --max-attempts-per-start 1 \
-  ${pose[@]+"${pose[@]}"} --frames "$out/frames" --log "$out/episode.jsonl" \
-  > "$out/bridge.log" 2>&1 &
-bridge=$!
-sim=""
-cleanup() {
-  if [[ -n "$sim" ]]; then kill "$sim" 2>/dev/null || true; fi
-  kill "$bridge" 2>/dev/null || true
-  sudo cp -a "$actor_dir/eval-summary.json" "$out/" 2>/dev/null || true
-  sudo cp -a "$actor_dir/workspace/scratch" "$out/scratch" 2>/dev/null || true
-  sudo chown -R "$(id -u):$(id -g)" "$out"
-}
-trap cleanup EXIT
-for i in {1..90}; do
-  [[ -s "$out/episode.jsonl.sim-url" ]] && break
-  sleep 1
-done
-sim_url=$(cat "$out/episode.jsonl.sim-url")
-(
-  child=""
-  trap 'if [[ -n "$child" ]]; then kill "$child" 2>/dev/null || true; fi' TERM INT
-  rc=0
-  bash scripts/run-agent-sim.sh "$out/episode.jsonl.sim-url" > "$out/sim.log" 2>&1 &
-  child=$!
-  wait "$child" || rc=$?
-  python3 -c 'import json, sys; from urllib.request import Request, urlopen; urlopen(Request(sys.argv[1] + "/sim_exited", json.dumps({"reason": "simulator_exited" if sys.argv[2] == "0" else f"simulator_exited_{sys.argv[2]}"}).encode(), {"Content-Type": "application/json"}), timeout=5)' "$sim_url" "$rc" 2>/dev/null || true
-) &
-sim=$!
 
 cat > "$actor_dir/run_eval_loop.py" <<'PYTHON'
 import json
@@ -114,7 +76,45 @@ for ep in range(episodes):
 folds = sum(1 for x in results if x.get("reason") == "success")
 print(f"Zero-shot eval complete: {folds}/{len(results)} folded", flush=True)
 PYTHON
-sudo chown laundryactor:laundryactor "$actor_dir/run_eval_loop.py"
+sudo chown -R laundryactor:laundryactor "$actor_dir"
+pose=()
+if [[ ${LAUNDRY_POSE:-seed} != seed ]]; then
+  read -r -a pose <<< "--pose $LAUNDRY_POSE"
+fi
+episodes="${LAUNDRY_EPISODES:-1}"
+budget="${LAUNDRY_BUDGET:-600}"
+module="${LAUNDRY_EVAL_MODULE:?missing LAUNDRY_EVAL_MODULE}"
+uv run --locked python -m laundry_robot.bridge \
+  --garment "${LAUNDRY_GARMENT:-Pant_Short_Seen_0}" --kind "${LAUNDRY_KIND:-pant_short}" \
+  --seed 0 --budget "$budget" --episodes "$episodes" --max-attempts-per-start 1 \
+  ${pose[@]+"${pose[@]}"} --frames "$out/frames" --log "$out/episode.jsonl" \
+  > "$out/bridge.log" 2>&1 &
+bridge=$!
+sim=""
+cleanup() {
+  if [[ -n "$sim" ]]; then kill "$sim" 2>/dev/null || true; fi
+  kill "$bridge" 2>/dev/null || true
+  sudo cp -a "$actor_dir/eval-summary.json" "$out/" 2>/dev/null || true
+  sudo cp -a "$actor_dir/workspace/scratch" "$out/scratch" 2>/dev/null || true
+  sudo chown -R "$(id -u):$(id -g)" "$out"
+}
+trap cleanup EXIT
+for i in {1..90}; do
+  [[ -s "$out/episode.jsonl.sim-url" ]] && break
+  sleep 1
+done
+sim_url=$(cat "$out/episode.jsonl.sim-url")
+(
+  child=""
+  trap 'if [[ -n "$child" ]]; then kill "$child" 2>/dev/null || true; fi' TERM INT
+  rc=0
+  bash scripts/run-agent-sim.sh "$out/episode.jsonl.sim-url" > "$out/sim.log" 2>&1 &
+  child=$!
+  wait "$child" || rc=$?
+  python3 -c 'import json, sys; from urllib.request import Request, urlopen; urlopen(Request(sys.argv[1] + "/sim_exited", json.dumps({"reason": "simulator_exited" if sys.argv[2] == "0" else f"simulator_exited_{sys.argv[2]}"}).encode(), {"Content-Type": "application/json"}), timeout=5)' "$sim_url" "$rc" 2>/dev/null || true
+) &
+sim=$!
+
 sudo -u laundryactor -H env -i -C "$actor_dir/workspace" \
   LAUNDRY_EVAL_MODULE="$module" LAUNDRY_EPISODES="$episodes" \
   EVAL_SUMMARY="$actor_dir/eval-summary.json" OPENBLAS_NUM_THREADS=1 \
