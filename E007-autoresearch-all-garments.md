@@ -11,7 +11,7 @@ Wait for Nathan's go-ahead before launching cloud jobs.
 
 | | |
 |---|---|
-| Status | Harness & autoresearch code (items 1–5) implemented and unit-tested (`29/29` tests passing). Next: dump exact 48 garment names from the VM into `splits/{train,dev,test}.json` and run Round 0 baseline + pilot rounds |
+| Status | Harness, autoresearch code (items 1–5), and frozen `splits/{train,dev,test}.json` (all 48 public garments verified via `lehome/asset_challenge` on Hugging Face) complete and unit-tested (`29/29` tests passing). Ready for Round 0 Dev baseline + pilot rounds |
 | Researcher | `claude-fable-5-2` (medium reasoning; optional paired `gpt-6.2-astra` branches), via `rho-agent` (`4640915`) |
 | Verifier | Zero-shot `python -m work.fold` via `--eval-module` (**$0.00 LLM spend**, 600-step budget, 1 episode/trial, unannounced garment type) |
 | Starting champion | E006 Job 13 `work/` (`eeb2d6d`, 14 Git commits, 8 fixtures, 10 offline tests) |
@@ -19,7 +19,7 @@ Wait for Nathan's go-ahead before launching cloud jobs.
 
 ## Train / Dev / Test split (strictly airtight)
 
-LeHome's public asset release contains **48 garments** across 4 categories (12 per category: 10 `Seen` garments that all competition entrants trained BC+RL on, plus 2 public `Unseen` garments; the remaining 32 competition unseen garments stayed private). Before Round 0, we dump the exact 48 asset names from `Assets/` on the VM and freeze three disjoint manifests in `splits/`:
+LeHome's public asset release (`huggingface.co/datasets/lehome/asset_challenge`, under `objects/Challenge_Garment/Release/`) contains **48 garments** across 4 categories (12 per category: `Seen_0..9` that all competition entrants trained BC+RL on, plus `Unseen_0..1`; the remaining 32 competition unseen garments stayed private). All 48 asset names are verified and frozen into three disjoint manifests in `splits/`:
 
 | Split | File | Garments (per category → total) | Random seeds | Who touches it? |
 |---|---|---|---|---|
@@ -93,8 +93,8 @@ Report overall and per-category success rates (with uncertainty clustered by gar
 ## Budget & rollout plan
 
 - **Pilot (before automating):**
-  1. 1-minute VM inspection to list all 48 public garment names in `Assets/`, freeze `splits/{train,dev,test}.json`, and verify whether LeHome's `/next_task` supports switching garments inside one Isaac process (or needs one Isaac launch per garment).
-  2. Run **Round 0** zero-shot Dev eval on Job 13's `eeb2d6d` ($0 LLM) and **1–2 manual pilot rounds** (Round 1: fix positive-`x` shorts; Round 2: add `Pant_Long_Seen_0` multi-step fold + classifier) to confirm the keep/revert mechanics before letting the loop run unattended.
+  1. Run **Round 0** zero-shot Dev eval on Job 13's `eeb2d6d` (`splits/dev.json`, 32 trials, $0 LLM spend) to establish the multi-category baseline.
+  2. Run **1–2 pilot rounds** via `scripts/autoresearch.py` (Round 1: fix positive-`x` shorts; Round 2: add `Pant_Long_Seen_0` multi-step fold + classifier) to confirm the keep/revert mechanics before letting the loop run unattended.
 - **Full autoresearch budget estimate:** ~10–15 rounds × ~$4–6/round with `claude-fable-5-2` = **~$50–80 LLM spend** + ~6–10 hours of L4 GPU time (~$5–10), with a hard global spend cap in `autoresearch.py`.
 
 ## Code modifications required

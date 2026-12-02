@@ -1,0 +1,1207 @@
+{
+  "name": "test",
+  "description": "Strictly sealed final test set (Seen_7..9 + all 8 public Unseen_0..1 = 20 garments x 10 seeds = 200 trials, 50 per category). Never touch during autoresearch.",
+  "source": "huggingface.co/datasets/lehome/asset_challenge (objects/Challenge_Garment/Release)",
+  "tasks": [
+    {
+      "garment": "Pant_Short_Seen_7",
+      "kind": "pant_short",
+      "seed": 9000,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_7",
+      "kind": "pant_short",
+      "seed": 9001,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_7",
+      "kind": "pant_short",
+      "seed": 9002,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_7",
+      "kind": "pant_short",
+      "seed": 9003,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_7",
+      "kind": "pant_short",
+      "seed": 9004,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_7",
+      "kind": "pant_short",
+      "seed": 9005,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_7",
+      "kind": "pant_short",
+      "seed": 9006,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_7",
+      "kind": "pant_short",
+      "seed": 9007,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_7",
+      "kind": "pant_short",
+      "seed": 9008,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_7",
+      "kind": "pant_short",
+      "seed": 9009,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_8",
+      "kind": "pant_short",
+      "seed": 9000,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_8",
+      "kind": "pant_short",
+      "seed": 9001,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_8",
+      "kind": "pant_short",
+      "seed": 9002,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_8",
+      "kind": "pant_short",
+      "seed": 9003,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_8",
+      "kind": "pant_short",
+      "seed": 9004,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_8",
+      "kind": "pant_short",
+      "seed": 9005,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_8",
+      "kind": "pant_short",
+      "seed": 9006,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_8",
+      "kind": "pant_short",
+      "seed": 9007,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_8",
+      "kind": "pant_short",
+      "seed": 9008,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_8",
+      "kind": "pant_short",
+      "seed": 9009,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_9",
+      "kind": "pant_short",
+      "seed": 9000,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_9",
+      "kind": "pant_short",
+      "seed": 9001,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_9",
+      "kind": "pant_short",
+      "seed": 9002,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_9",
+      "kind": "pant_short",
+      "seed": 9003,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_9",
+      "kind": "pant_short",
+      "seed": 9004,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_9",
+      "kind": "pant_short",
+      "seed": 9005,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_9",
+      "kind": "pant_short",
+      "seed": 9006,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_9",
+      "kind": "pant_short",
+      "seed": 9007,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_9",
+      "kind": "pant_short",
+      "seed": 9008,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Seen_9",
+      "kind": "pant_short",
+      "seed": 9009,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_0",
+      "kind": "pant_short",
+      "seed": 9000,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_0",
+      "kind": "pant_short",
+      "seed": 9001,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_0",
+      "kind": "pant_short",
+      "seed": 9002,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_0",
+      "kind": "pant_short",
+      "seed": 9003,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_0",
+      "kind": "pant_short",
+      "seed": 9004,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_0",
+      "kind": "pant_short",
+      "seed": 9005,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_0",
+      "kind": "pant_short",
+      "seed": 9006,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_0",
+      "kind": "pant_short",
+      "seed": 9007,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_0",
+      "kind": "pant_short",
+      "seed": 9008,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_0",
+      "kind": "pant_short",
+      "seed": 9009,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_1",
+      "kind": "pant_short",
+      "seed": 9000,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_1",
+      "kind": "pant_short",
+      "seed": 9001,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_1",
+      "kind": "pant_short",
+      "seed": 9002,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_1",
+      "kind": "pant_short",
+      "seed": 9003,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_1",
+      "kind": "pant_short",
+      "seed": 9004,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_1",
+      "kind": "pant_short",
+      "seed": 9005,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_1",
+      "kind": "pant_short",
+      "seed": 9006,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_1",
+      "kind": "pant_short",
+      "seed": 9007,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_1",
+      "kind": "pant_short",
+      "seed": 9008,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Short_Unseen_1",
+      "kind": "pant_short",
+      "seed": 9009,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Seen_7",
+      "kind": "pant_long",
+      "seed": 9000,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_7",
+      "kind": "pant_long",
+      "seed": 9001,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_7",
+      "kind": "pant_long",
+      "seed": 9002,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_7",
+      "kind": "pant_long",
+      "seed": 9003,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_7",
+      "kind": "pant_long",
+      "seed": 9004,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_7",
+      "kind": "pant_long",
+      "seed": 9005,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_7",
+      "kind": "pant_long",
+      "seed": 9006,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_7",
+      "kind": "pant_long",
+      "seed": 9007,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_7",
+      "kind": "pant_long",
+      "seed": 9008,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_7",
+      "kind": "pant_long",
+      "seed": 9009,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_8",
+      "kind": "pant_long",
+      "seed": 9000,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_8",
+      "kind": "pant_long",
+      "seed": 9001,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_8",
+      "kind": "pant_long",
+      "seed": 9002,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_8",
+      "kind": "pant_long",
+      "seed": 9003,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_8",
+      "kind": "pant_long",
+      "seed": 9004,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_8",
+      "kind": "pant_long",
+      "seed": 9005,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_8",
+      "kind": "pant_long",
+      "seed": 9006,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_8",
+      "kind": "pant_long",
+      "seed": 9007,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_8",
+      "kind": "pant_long",
+      "seed": 9008,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_8",
+      "kind": "pant_long",
+      "seed": 9009,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_9",
+      "kind": "pant_long",
+      "seed": 9000,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_9",
+      "kind": "pant_long",
+      "seed": 9001,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_9",
+      "kind": "pant_long",
+      "seed": 9002,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_9",
+      "kind": "pant_long",
+      "seed": 9003,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_9",
+      "kind": "pant_long",
+      "seed": 9004,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_9",
+      "kind": "pant_long",
+      "seed": 9005,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_9",
+      "kind": "pant_long",
+      "seed": 9006,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_9",
+      "kind": "pant_long",
+      "seed": 9007,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_9",
+      "kind": "pant_long",
+      "seed": 9008,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Seen_9",
+      "kind": "pant_long",
+      "seed": 9009,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_0",
+      "kind": "pant_long",
+      "seed": 9000,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_0",
+      "kind": "pant_long",
+      "seed": 9001,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_0",
+      "kind": "pant_long",
+      "seed": 9002,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_0",
+      "kind": "pant_long",
+      "seed": 9003,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_0",
+      "kind": "pant_long",
+      "seed": 9004,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_0",
+      "kind": "pant_long",
+      "seed": 9005,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_0",
+      "kind": "pant_long",
+      "seed": 9006,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_0",
+      "kind": "pant_long",
+      "seed": 9007,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_0",
+      "kind": "pant_long",
+      "seed": 9008,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_0",
+      "kind": "pant_long",
+      "seed": 9009,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_1",
+      "kind": "pant_long",
+      "seed": 9000,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_1",
+      "kind": "pant_long",
+      "seed": 9001,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_1",
+      "kind": "pant_long",
+      "seed": 9002,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_1",
+      "kind": "pant_long",
+      "seed": 9003,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_1",
+      "kind": "pant_long",
+      "seed": 9004,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_1",
+      "kind": "pant_long",
+      "seed": 9005,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_1",
+      "kind": "pant_long",
+      "seed": 9006,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_1",
+      "kind": "pant_long",
+      "seed": 9007,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_1",
+      "kind": "pant_long",
+      "seed": 9008,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Pant_Long_Unseen_1",
+      "kind": "pant_long",
+      "seed": 9009,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Seen_7",
+      "kind": "top_short",
+      "seed": 9000,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_7",
+      "kind": "top_short",
+      "seed": 9001,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_7",
+      "kind": "top_short",
+      "seed": 9002,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_7",
+      "kind": "top_short",
+      "seed": 9003,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_7",
+      "kind": "top_short",
+      "seed": 9004,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_7",
+      "kind": "top_short",
+      "seed": 9005,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_7",
+      "kind": "top_short",
+      "seed": 9006,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_7",
+      "kind": "top_short",
+      "seed": 9007,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_7",
+      "kind": "top_short",
+      "seed": 9008,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_7",
+      "kind": "top_short",
+      "seed": 9009,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_8",
+      "kind": "top_short",
+      "seed": 9000,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_8",
+      "kind": "top_short",
+      "seed": 9001,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_8",
+      "kind": "top_short",
+      "seed": 9002,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_8",
+      "kind": "top_short",
+      "seed": 9003,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_8",
+      "kind": "top_short",
+      "seed": 9004,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_8",
+      "kind": "top_short",
+      "seed": 9005,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_8",
+      "kind": "top_short",
+      "seed": 9006,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_8",
+      "kind": "top_short",
+      "seed": 9007,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_8",
+      "kind": "top_short",
+      "seed": 9008,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_8",
+      "kind": "top_short",
+      "seed": 9009,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_9",
+      "kind": "top_short",
+      "seed": 9000,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_9",
+      "kind": "top_short",
+      "seed": 9001,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_9",
+      "kind": "top_short",
+      "seed": 9002,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_9",
+      "kind": "top_short",
+      "seed": 9003,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_9",
+      "kind": "top_short",
+      "seed": 9004,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_9",
+      "kind": "top_short",
+      "seed": 9005,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_9",
+      "kind": "top_short",
+      "seed": 9006,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_9",
+      "kind": "top_short",
+      "seed": 9007,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_9",
+      "kind": "top_short",
+      "seed": 9008,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Seen_9",
+      "kind": "top_short",
+      "seed": 9009,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Short_Unseen_0",
+      "kind": "top_short",
+      "seed": 9000,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_0",
+      "kind": "top_short",
+      "seed": 9001,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_0",
+      "kind": "top_short",
+      "seed": 9002,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_0",
+      "kind": "top_short",
+      "seed": 9003,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_0",
+      "kind": "top_short",
+      "seed": 9004,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_0",
+      "kind": "top_short",
+      "seed": 9005,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_0",
+      "kind": "top_short",
+      "seed": 9006,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_0",
+      "kind": "top_short",
+      "seed": 9007,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_0",
+      "kind": "top_short",
+      "seed": 9008,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_0",
+      "kind": "top_short",
+      "seed": 9009,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_1",
+      "kind": "top_short",
+      "seed": 9000,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_1",
+      "kind": "top_short",
+      "seed": 9001,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_1",
+      "kind": "top_short",
+      "seed": 9002,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_1",
+      "kind": "top_short",
+      "seed": 9003,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_1",
+      "kind": "top_short",
+      "seed": 9004,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_1",
+      "kind": "top_short",
+      "seed": 9005,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_1",
+      "kind": "top_short",
+      "seed": 9006,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_1",
+      "kind": "top_short",
+      "seed": 9007,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_1",
+      "kind": "top_short",
+      "seed": 9008,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Short_Unseen_1",
+      "kind": "top_short",
+      "seed": 9009,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Seen_7",
+      "kind": "top_long",
+      "seed": 9000,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_7",
+      "kind": "top_long",
+      "seed": 9001,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_7",
+      "kind": "top_long",
+      "seed": 9002,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_7",
+      "kind": "top_long",
+      "seed": 9003,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_7",
+      "kind": "top_long",
+      "seed": 9004,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_7",
+      "kind": "top_long",
+      "seed": 9005,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_7",
+      "kind": "top_long",
+      "seed": 9006,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_7",
+      "kind": "top_long",
+      "seed": 9007,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_7",
+      "kind": "top_long",
+      "seed": 9008,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_7",
+      "kind": "top_long",
+      "seed": 9009,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_8",
+      "kind": "top_long",
+      "seed": 9000,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_8",
+      "kind": "top_long",
+      "seed": 9001,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_8",
+      "kind": "top_long",
+      "seed": 9002,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_8",
+      "kind": "top_long",
+      "seed": 9003,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_8",
+      "kind": "top_long",
+      "seed": 9004,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_8",
+      "kind": "top_long",
+      "seed": 9005,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_8",
+      "kind": "top_long",
+      "seed": 9006,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_8",
+      "kind": "top_long",
+      "seed": 9007,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_8",
+      "kind": "top_long",
+      "seed": 9008,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_8",
+      "kind": "top_long",
+      "seed": 9009,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_9",
+      "kind": "top_long",
+      "seed": 9000,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_9",
+      "kind": "top_long",
+      "seed": 9001,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_9",
+      "kind": "top_long",
+      "seed": 9002,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_9",
+      "kind": "top_long",
+      "seed": 9003,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_9",
+      "kind": "top_long",
+      "seed": 9004,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_9",
+      "kind": "top_long",
+      "seed": 9005,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_9",
+      "kind": "top_long",
+      "seed": 9006,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_9",
+      "kind": "top_long",
+      "seed": 9007,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_9",
+      "kind": "top_long",
+      "seed": 9008,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Seen_9",
+      "kind": "top_long",
+      "seed": 9009,
+      "subset": "held_out_seen"
+    },
+    {
+      "garment": "Top_Long_Unseen_0",
+      "kind": "top_long",
+      "seed": 9000,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_0",
+      "kind": "top_long",
+      "seed": 9001,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_0",
+      "kind": "top_long",
+      "seed": 9002,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_0",
+      "kind": "top_long",
+      "seed": 9003,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_0",
+      "kind": "top_long",
+      "seed": 9004,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_0",
+      "kind": "top_long",
+      "seed": 9005,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_0",
+      "kind": "top_long",
+      "seed": 9006,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_0",
+      "kind": "top_long",
+      "seed": 9007,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_0",
+      "kind": "top_long",
+      "seed": 9008,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_0",
+      "kind": "top_long",
+      "seed": 9009,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_1",
+      "kind": "top_long",
+      "seed": 9000,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_1",
+      "kind": "top_long",
+      "seed": 9001,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_1",
+      "kind": "top_long",
+      "seed": 9002,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_1",
+      "kind": "top_long",
+      "seed": 9003,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_1",
+      "kind": "top_long",
+      "seed": 9004,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_1",
+      "kind": "top_long",
+      "seed": 9005,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_1",
+      "kind": "top_long",
+      "seed": 9006,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_1",
+      "kind": "top_long",
+      "seed": 9007,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_1",
+      "kind": "top_long",
+      "seed": 9008,
+      "subset": "public_unseen"
+    },
+    {
+      "garment": "Top_Long_Unseen_1",
+      "kind": "top_long",
+      "seed": 9009,
+      "subset": "public_unseen"
+    }
+  ]
+}

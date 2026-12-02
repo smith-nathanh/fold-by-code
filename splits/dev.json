@@ -1,0 +1,167 @@
+{
+  "name": "dev",
+  "description": "Fixed zero-shot Dev validation suite for autoresearch keep/revert selection (Seen_5..6 x 4 seeds = 32 trials, 8 per category).",
+  "source": "huggingface.co/datasets/lehome/asset_challenge (objects/Challenge_Garment/Release)",
+  "tasks": [
+    {
+      "garment": "Pant_Short_Seen_5",
+      "kind": "pant_short",
+      "seed": 1000
+    },
+    {
+      "garment": "Pant_Short_Seen_5",
+      "kind": "pant_short",
+      "seed": 1001
+    },
+    {
+      "garment": "Pant_Short_Seen_5",
+      "kind": "pant_short",
+      "seed": 1002
+    },
+    {
+      "garment": "Pant_Short_Seen_5",
+      "kind": "pant_short",
+      "seed": 1003
+    },
+    {
+      "garment": "Pant_Short_Seen_6",
+      "kind": "pant_short",
+      "seed": 1000
+    },
+    {
+      "garment": "Pant_Short_Seen_6",
+      "kind": "pant_short",
+      "seed": 1001
+    },
+    {
+      "garment": "Pant_Short_Seen_6",
+      "kind": "pant_short",
+      "seed": 1002
+    },
+    {
+      "garment": "Pant_Short_Seen_6",
+      "kind": "pant_short",
+      "seed": 1003
+    },
+    {
+      "garment": "Pant_Long_Seen_5",
+      "kind": "pant_long",
+      "seed": 1000
+    },
+    {
+      "garment": "Pant_Long_Seen_5",
+      "kind": "pant_long",
+      "seed": 1001
+    },
+    {
+      "garment": "Pant_Long_Seen_5",
+      "kind": "pant_long",
+      "seed": 1002
+    },
+    {
+      "garment": "Pant_Long_Seen_5",
+      "kind": "pant_long",
+      "seed": 1003
+    },
+    {
+      "garment": "Pant_Long_Seen_6",
+      "kind": "pant_long",
+      "seed": 1000
+    },
+    {
+      "garment": "Pant_Long_Seen_6",
+      "kind": "pant_long",
+      "seed": 1001
+    },
+    {
+      "garment": "Pant_Long_Seen_6",
+      "kind": "pant_long",
+      "seed": 1002
+    },
+    {
+      "garment": "Pant_Long_Seen_6",
+      "kind": "pant_long",
+      "seed": 1003
+    },
+    {
+      "garment": "Top_Short_Seen_5",
+      "kind": "top_short",
+      "seed": 1000
+    },
+    {
+      "garment": "Top_Short_Seen_5",
+      "kind": "top_short",
+      "seed": 1001
+    },
+    {
+      "garment": "Top_Short_Seen_5",
+      "kind": "top_short",
+      "seed": 1002
+    },
+    {
+      "garment": "Top_Short_Seen_5",
+      "kind": "top_short",
+      "seed": 1003
+    },
+    {
+      "garment": "Top_Short_Seen_6",
+      "kind": "top_short",
+      "seed": 1000
+    },
+    {
+      "garment": "Top_Short_Seen_6",
+      "kind": "top_short",
+      "seed": 1001
+    },
+    {
+      "garment": "Top_Short_Seen_6",
+      "kind": "top_short",
+      "seed": 1002
+    },
+    {
+      "garment": "Top_Short_Seen_6",
+      "kind": "top_short",
+      "seed": 1003
+    },
+    {
+      "garment": "Top_Long_Seen_5",
+      "kind": "top_long",
+      "seed": 1000
+    },
+    {
+      "garment": "Top_Long_Seen_5",
+      "kind": "top_long",
+      "seed": 1001
+    },
+    {
+      "garment": "Top_Long_Seen_5",
+      "kind": "top_long",
+      "seed": 1002
+    },
+    {
+      "garment": "Top_Long_Seen_5",
+      "kind": "top_long",
+      "seed": 1003
+    },
+    {
+      "garment": "Top_Long_Seen_6",
+      "kind": "top_long",
+      "seed": 1000
+    },
+    {
+      "garment": "Top_Long_Seen_6",
+      "kind": "top_long",
+      "seed": 1001
+    },
+    {
+      "garment": "Top_Long_Seen_6",
+      "kind": "top_long",
+      "seed": 1002
+    },
+    {
+      "garment": "Top_Long_Seen_6",
+      "kind": "top_long",
+      "seed": 1003
+    }
+  ]
+}

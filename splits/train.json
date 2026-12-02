@@ -1,0 +1,35 @@
+{
+  "name": "train",
+  "description": "Practice garments for interactive Researcher rounds (Seen_0..4, 5 per category = 20 garments). Seeds drawn dynamically from 100..999.",
+  "source": "huggingface.co/datasets/lehome/asset_challenge (objects/Challenge_Garment/Release)",
+  "garments": {
+    "pant_short": [
+      "Pant_Short_Seen_0",
+      "Pant_Short_Seen_1",
+      "Pant_Short_Seen_2",
+      "Pant_Short_Seen_3",
+      "Pant_Short_Seen_4"
+    ],
+    "pant_long": [
+      "Pant_Long_Seen_0",
+      "Pant_Long_Seen_1",
+      "Pant_Long_Seen_2",
+      "Pant_Long_Seen_3",
+      "Pant_Long_Seen_4"
+    ],
+    "top_short": [
+      "Top_Short_Seen_0",
+      "Top_Short_Seen_1",
+      "Top_Short_Seen_2",
+      "Top_Short_Seen_3",
+      "Top_Short_Seen_4"
+    ],
+    "top_long": [
+      "Top_Long_Seen_0",
+      "Top_Long_Seen_1",
+      "Top_Long_Seen_2",
+      "Top_Long_Seen_3",
+      "Top_Long_Seen_4"
+    ]
+  }
+}
