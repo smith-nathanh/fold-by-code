@@ -48,7 +48,7 @@ def main():
     parser.add_argument("--seed-base", type=int, default=100,
                         help="starting practice seed for --train-split (stays within seed_base..seed_base+799)")
     parser.add_argument("--episodes", type=int, default=None,
-                        help="total episodes (defaults to 150 for --train-split, len(--starts)/len(--seeds), 1 for --eval-agent, else 4)")
+                        help="total episodes (defaults to 32 for --train-split, len(--starts)/len(--seeds), 1 for --eval-agent, else 4)")
     parser.add_argument("--budget", type=int, default=None,
                         help="action budget per episode (defaults to 600 for eval modes, else 1500)")
     parser.add_argument("--max-attempts-per-start", type=int, default=3,
@@ -68,7 +68,7 @@ def main():
         args.no_consolidate = True
     if args.episodes is None:
         if args.train_split:
-            args.episodes = 150
+            args.episodes = 32
         elif args.starts:
             args.episodes = len(poses)
         elif args.seeds:

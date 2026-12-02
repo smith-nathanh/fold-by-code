@@ -79,12 +79,17 @@ async def main():
     reasoning_effort = os.environ.get("LAUNDRY_REASONING_EFFORT", "medium")
     if reasoning_effort not in ("low", "medium", "high"):
         raise RuntimeError(f"Unsupported reasoning effort: {reasoning_effort}")
+    eval_agent = os.environ.get("LAUNDRY_EVAL_AGENT") == "1"
+    will_consolidate = not eval_agent and os.environ.get("LAUNDRY_CONSOLIDATE", "1") != "0"
+    consolidate_reserve = CONSOLIDATION_MAX_COST_USD if (will_consolidate and MAX_COST_USD > CONSOLIDATION_MAX_COST_USD + 1.0) else 0.0
+    actor_max_cost = round(MAX_COST_USD - consolidate_reserve, 2)
     deadline = time.time() + MAX_WALL_MINUTES * 60
+    actor_wall_seconds = (MAX_WALL_MINUTES - 15) * 60 if will_consolidate else MAX_WALL_MINUTES * 60
     config = AgentConfig(model=model, base_url=base_url,
                          system_prompt="You are controlling a simulated two-arm robot. Work from the terminal and inspect camera images with view_image.",
                          working_dir=str(workspace), access=access,
                          tools=["bash", "view_image"], reasoning_effort=reasoning_effort,
-                         max_cost_usd=MAX_COST_USD, max_wall_seconds=MAX_WALL_MINUTES * 60,
+                         max_cost_usd=actor_max_cost, max_wall_seconds=actor_wall_seconds,
                          max_call_seconds=120, compact_at_tokens=240_000)
     api_key = sys.stdin.readline().strip()
     if not api_key:
@@ -102,10 +107,9 @@ async def main():
         # The caps stop the run without warning, so the actor is told what they are.
         (workspace / "session.json").write_text(json.dumps(dict(
             deadline_unix=deadline, max_model_calls=MAX_TURNS,
-            max_cost_usd=MAX_COST_USD)))
+            max_cost_usd=actor_max_cost)))
         carried_files = [p for p in (workspace / "work").iterdir()
                          if p.name not in (".git", ".gitignore")]
-        eval_agent = os.environ.get("LAUNDRY_EVAL_AGENT") == "1"
         has_dev_report = (workspace / "DEV_REPORT.md").exists()
         dev_note = (
             "DEV_REPORT.md summarizes the latest zero-shot validation pass rates across ALL FOUR "
@@ -152,9 +156,11 @@ async def main():
                     "library entrypoint `python -m work.fold` MUST NEVER rely on `practice_category` "
                     "— it will be graded blind across all four categories without that key! "
                     "Work systematically until `python -m work.fold` reliably classifies and folds all "
-                    "four categories across varied poses well under 600 steps, saving lightweight "
-                    "fixtures for every category in work/fixtures/ and running offline regression tests "
-                    "before finishing. You may stop early once all four categories are solid and verified. "
+                    "four categories across varied poses well under 600 steps, pacing yourself by "
+                    "`obs['episodes_left']` (save the last few episodes to verify `python -m work.fold` "
+                    "across all four categories, and commit clean milestones to work/ as you go). Save "
+                    "lightweight fixtures for every category in work/fixtures/ and run offline regression "
+                    "tests before finishing. You may stop early once all four categories are solid and verified. "
                 )
             elif starts_mode == "varied":
                 goal = (
@@ -175,8 +181,8 @@ async def main():
                 "Put debug photos, raw dumps and throwaway probes in scratch/ (not carried over); "
                 "keep only reusable code, docs, tests and lightweight observation fixtures in work/ "
                 "and commit milestones in work/. "
-                f"You have at most {MAX_WALL_MINUTES} minutes, {MAX_TURNS} model calls and "
-                f"${MAX_COST_USD} of model spend. The session stops without warning at whichever "
+                f"You have at most {int(actor_wall_seconds // 60)} minutes, {MAX_TURNS} model calls and "
+                f"${actor_max_cost:.2f} of model spend. The session stops without warning at whichever "
                 "comes first, so save anything worth keeping to work/ as you go."
             )
         result = await session.run(prompt, max_turns=MAX_TURNS)
@@ -189,8 +195,7 @@ async def main():
         spent = float((result.usage or {}).get("total_cost_usd", 0.0))
         remaining_cost = MAX_COST_USD - spent
         remaining_wall = deadline - time.time()
-        if (not eval_agent and os.environ.get("LAUNDRY_CONSOLIDATE", "1") != "0"
-                and remaining_cost >= 0.25 and remaining_wall >= 180):
+        if (will_consolidate and remaining_cost >= 0.25 and remaining_wall >= 180):
             consolidate_cfg = AgentConfig(
                 model=model, base_url=base_url,
                 system_prompt="You are curating the persistent robot folding library in work/ for the next session. Do not call the robot simulator.",
@@ -211,7 +216,9 @@ async def main():
                 "from work/ (keep reusable modules, offline tests, and lightweight observation fixtures).\n"
                 "2. Ensure work/README.md clearly documents the library layout, how to run it, what was "
                 "actually verified on which starts, and one-sentence notes on dead ends.\n"
-                "3. Run any offline unit/geometry/perception tests in work/ and fix obvious bugs.\n"
+                "3. Run any offline unit/geometry/perception tests in work/ and verify `python -m work.fold` "
+                "imports cleanly; if an uncommitted half-finished edit breaks tests, either fix it cleanly "
+                "or revert it back to the last clean milestone commit.\n"
                 "4. Commit the final state in work/ with `git -C work add -A && git -C work commit -m ...`.\n\n"
                 f"Actor session status: {result.status}\nActor final summary:\n{summary or '(none)'}",
                 max_turns=MAX_CONSOLIDATION_TURNS)

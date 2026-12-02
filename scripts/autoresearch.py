@@ -102,7 +102,7 @@ def main():
                              "single-category: outer loop picks one weakest category per round")
     parser.add_argument("--budget", type=int, default=600)
     parser.add_argument("--episodes", type=int, default=None,
-                        help="episodes per round (defaults to 150 for agent-driven, 16 for single-category)")
+                        help="episodes per round (defaults to 32 for agent-driven, 16 for single-category)")
     parser.add_argument("--max-attempts-per-start", type=int, default=3)
     parser.add_argument("--seeds-per-round", type=int, default=8)
     parser.add_argument("--max-cost-per-round", type=float, default=None,
@@ -121,7 +121,7 @@ def main():
                         help="print planned commands without launching SkyPilot jobs")
     args = parser.parse_args()
     if args.episodes is None:
-        args.episodes = 150 if args.mode == "agent-driven" else 16
+        args.episodes = 32 if args.mode == "agent-driven" else 16
     if args.max_cost_per_round is None:
         args.max_cost_per_round = 15.0 if args.mode == "agent-driven" else 10.0
     if args.max_rounds is None:
