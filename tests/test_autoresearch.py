@@ -106,11 +106,29 @@ class AutoresearchLogicTest(unittest.TestCase):
         dev = self._summary(6, 2)
         t1 = pick_next_target(train, dev, round_idx=1, num_seeds=8)
         t2 = pick_next_target(train, dev, round_idx=2, num_seeds=8)
+        t_skip = pick_next_target(train, dev, round_idx=2, num_seeds=8, skip_categories={"pant_long"})
         self.assertEqual((t1["kind"], t1["garment"]), ("pant_long", "Pant_Long_Seen_0"))
         self.assertEqual((t2["kind"], t2["garment"]), ("pant_long", "Pant_Long_Seen_1"))
+        self.assertEqual((t_skip["kind"], t_skip["garment"]), ("pant_short", "Pant_Short_Seen_1"))
         self.assertTrue(set(t1["seeds"]).isdisjoint(t2["seeds"]))
         self.assertFalse(meets_target(self._summary(8, 4), target_rate=0.75, min_category_rate=0.625))
         self.assertTrue(meets_target(self._summary(7, 6), target_rate=0.75, min_category_rate=0.625))
+
+    def test_frozen_splits_are_disjoint_and_complete(self):
+        splits_dir = Path(__file__).resolve().parents[1] / "splits"
+        train = load_train_split(splits_dir / "train.json")
+        _, dev_tasks = load_suite(splits_dir / "dev.json")
+        _, test_tasks = load_suite(splits_dir / "test.json")
+        train_set = {g for gs in train.values() for g in gs}
+        dev_set = {t["garment"] for t in dev_tasks}
+        test_set = {t["garment"] for t in test_tasks}
+        self.assertEqual((len(train_set), len(dev_set), len(test_set)), (20, 8, 20))
+        self.assertEqual((len(dev_tasks), len(test_tasks)), (32, 200))
+        self.assertFalse(train_set & dev_set)
+        self.assertFalse(train_set & test_set)
+        self.assertFalse(dev_set & test_set)
+        self.assertEqual(len(group_tasks_by_garment(dev_tasks)), 8)
+        self.assertEqual(len(group_tasks_by_garment(test_tasks)), 20)
 
     def test_tsv_train_split_and_cost_extraction(self):
         with TemporaryDirectory() as tmp:

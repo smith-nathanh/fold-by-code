@@ -107,9 +107,18 @@ async def main():
                          if p.name not in (".git", ".gitignore")]
         eval_agent = os.environ.get("LAUNDRY_EVAL_AGENT") == "1"
         has_dev_report = (workspace / "DEV_REPORT.md").exists()
-        dev_note = ("DEV_REPORT.md summarizes the latest zero-shot validation pass rates across "
-                    "garment categories and recent failed experiments; read it before you act. "
-                    if has_dev_report else "")
+        dev_note = (
+            "DEV_REPORT.md summarizes the latest zero-shot validation pass rates across ALL FOUR "
+            "garment categories (`pant_short`, `pant_long`, `top_short`, `top_long`) and notes from "
+            "recent discarded rounds; read it before you act. Immediately after this session, an "
+            "automated zero-shot verifier will run `python -m work.fold` (1 episode per trial, "
+            "600-step budget, NO category label, NO resets) across unseen garments from all four "
+            "categories, and will keep your library only if overall validation score improves "
+            "without regressing already-working categories. So `python -m work.fold` MUST "
+            "auto-classify the garment from the overhead camera/depth and fold all four categories "
+            "cleanly. "
+            if has_dev_report else ""
+        )
         if eval_agent:
             prompt = (
                 "Read TASK.md. This is a single-episode held-out evaluation trial (no resets; "
@@ -128,8 +137,26 @@ async def main():
                        "autonomy without manual pixel picks, or new starts/garments), and refactor, "
                        "speed up, or extend it cleanly. "
                        if carried_files else "")
-            varied = os.environ.get("LAUNDRY_STARTS") == "varied"
-            if varied:
+            starts_mode = os.environ.get("LAUNDRY_STARTS", "same")
+            if starts_mode == "practice_pool":
+                goal = (
+                    "Read TASK.md. This is an open multi-garment practice session across ALL FOUR "
+                    "garment categories (`pant_short`, `pant_long`, `top_short`, `top_long`) with "
+                    "varied random poses. Call r.spec() to see available categories (`practice_pool`), "
+                    "episodes, and retry limits. You choose what to practice: call "
+                    "`r.reset(category='pant_long')` (or `'pant_short'`, `'top_short'`, `'top_long'`, "
+                    "with optional `garment_index=0..4`) to switch garments in place (~5 s) with a "
+                    "fresh random pose, `r.reset()` for another garment/pose in the current category, "
+                    "or `r.reset(same_start=True)` to debug a failed start. During practice, "
+                    "`obs['practice_category']` tells you which category is on the table, but your "
+                    "library entrypoint `python -m work.fold` MUST NEVER rely on `practice_category` "
+                    "— it will be graded blind across all four categories without that key! "
+                    "Work systematically until `python -m work.fold` reliably classifies and folds all "
+                    "four categories across varied poses well under 600 steps, saving lightweight "
+                    "fixtures for every category in work/fixtures/ and running offline regression tests "
+                    "before finishing. You may stop early once all four categories are solid and verified. "
+                )
+            elif starts_mode == "varied":
                 goal = (
                     "Read TASK.md. This is a multi-start practice session: your goal is to fold as "
                     "many distinct starts as you can using reusable camera-driven code in work/, not "

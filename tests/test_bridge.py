@@ -273,9 +273,13 @@ class BridgeTest(unittest.TestCase):
             obs0 = session.handle("/actor/observe", {})
             self.assertNotIn("garment_name", obs0)
             self.assertNotIn("garment_type", obs0)
+            self.assertNotIn("practice_category", obs0)
             spec = session.handle("/actor/spec", {})
             self.assertEqual((spec["starts"], spec["varied_starts"]), (2, True))
             self.assertNotIn("garment_name", spec)
+            self.assertNotIn("practice_pool", spec)
+            with self.assertRaises(ValueError):
+                session.handle("/actor/reset", {"category": "pant_long"})
             obs1 = session.handle("/actor/reset", {"same_start": True})
             self.assertEqual((obs1["start_index"], obs1["start_attempt"]), (0, 1))
             obs2 = session.handle("/actor/reset", {})
@@ -288,6 +292,65 @@ class BridgeTest(unittest.TestCase):
             ("Pant_Short_Seen_0", "pant_short", 100, True),
             ("Pant_Short_Seen_0", "pant_short", 100, True),
             ("Pant_Long_Seen_0", "pant_long", 101, True),
+        ])
+
+    def test_practice_pool_allows_agent_category_switching_within_train_pool(self):
+        pool = {
+            "pant_short": ["Pant_Short_Seen_0", "Pant_Short_Seen_1"],
+            "pant_long": ["Pant_Long_Seen_0", "Pant_Long_Seen_1"],
+            "top_long": ["Top_Long_Seen_0"],
+        }
+        session = Session("Pant_Short_Seen_0", "pant_short", 0, 5, io.StringIO(), timeout=3,
+                          episodes=6, practice_pool=pool, seed_base=100, max_attempts_per_start=2)
+        seen_tasks = []
+
+        def simulate():
+            while True:
+                task = session.handle("/next_task", {})
+                if task.get("shutdown"):
+                    return
+                seen_tasks.append((task["garment_name"], task["garment_type"],
+                                   task["seed"], task.get("reseed_garment_rng")))
+                session.handle("/reset", {})
+                while not session.handle("/infer", observation()).get("stop"):
+                    pass
+
+        worker = Thread(target=simulate)
+        worker.start()
+        try:
+            spec = session.handle("/actor/spec", {})
+            self.assertEqual(spec["practice_pool"], {"pant_short": 2, "pant_long": 2, "top_long": 1})
+            obs0 = session.handle("/actor/observe", {})
+            self.assertEqual((obs0["practice_category"], obs0["practice_garment_index"]), ("pant_short", 0))
+            self.assertNotIn("garment_name", obs0)
+            # Invalid category and conflicting same_start + category are rejected.
+            with self.assertRaises(ValueError):
+                session.handle("/actor/reset", {"category": "unknown_cat"})
+            with self.assertRaises(ValueError):
+                session.handle("/actor/reset", {"category": "pant_long", "same_start": True})
+            with self.assertRaises(ValueError):
+                session.handle("/actor/reset", {"category": "top_long", "garment_index": 3})
+            # Switch category to pant_long, retry exact same start, then pick garment_index=1, then top_long.
+            obs1 = session.handle("/actor/reset", {"category": "pant_long"})
+            self.assertEqual((obs1["practice_category"], obs1["practice_garment_index"]), ("pant_long", 0))
+            obs2 = session.handle("/actor/reset", {"same_start": True})
+            self.assertEqual((obs2["practice_category"], obs2["start_attempt"]), ("pant_long", 1))
+            with self.assertRaises(ValueError):
+                session.handle("/actor/reset", {"same_start": True})
+            obs3 = session.handle("/actor/reset", {"category": "pant_long", "garment_index": 1})
+            self.assertEqual((obs3["practice_category"], obs3["practice_garment_index"]), ("pant_long", 1))
+            obs4 = session.handle("/actor/reset", {"category": "top_long"})
+            self.assertEqual((obs4["practice_category"], obs4["practice_garment_index"]), ("top_long", 0))
+            with session.changed:
+                session.finish("test_done")
+        finally:
+            worker.join(4)
+        self.assertEqual(seen_tasks, [
+            ("Pant_Short_Seen_0", "pant_short", 100, True),
+            ("Pant_Long_Seen_0", "pant_long", 101, True),
+            ("Pant_Long_Seen_0", "pant_long", 101, True),
+            ("Pant_Long_Seen_1", "pant_long", 102, True),
+            ("Top_Long_Seen_0", "top_long", 103, True),
         ])
 
     def test_overhead_frames_are_saved_for_replay(self):

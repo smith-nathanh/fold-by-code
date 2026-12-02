@@ -43,8 +43,12 @@ def main():
                         help="JSON list of garment starts, visited in order with optional per-start retries")
     parser.add_argument("--seeds", type=int, nargs="+", metavar="S",
                         help="varied per-episode random seeds for --garment (full workspace pose distribution)")
+    parser.add_argument("--train-split", type=Path,
+                        help="JSON train split (splits/train.json) for agent-driven multi-garment switching")
+    parser.add_argument("--seed-base", type=int, default=100,
+                        help="starting practice seed for --train-split (stays within seed_base..seed_base+799)")
     parser.add_argument("--episodes", type=int, default=None,
-                        help="total episodes (defaults to len(--starts)/len(--seeds), 1 for --eval-agent, else 4)")
+                        help="total episodes (defaults to 150 for --train-split, len(--starts)/len(--seeds), 1 for --eval-agent, else 4)")
     parser.add_argument("--budget", type=int, default=None,
                         help="action budget per episode (defaults to 600 for eval modes, else 1500)")
     parser.add_argument("--max-attempts-per-start", type=int, default=3,
@@ -63,14 +67,16 @@ def main():
         args.episodes = 1
         args.no_consolidate = True
     if args.episodes is None:
-        if args.starts:
+        if args.train_split:
+            args.episodes = 150
+        elif args.starts:
             args.episodes = len(poses)
         elif args.seeds:
             args.episodes = len(args.seeds)
         else:
             args.episodes = 4
     if args.budget is None:
-        args.budget = 600 if (args.eval_module or args.eval_suite or args.eval_agent) else 1500
+        args.budget = 600 if (args.eval_module or args.eval_suite or args.eval_agent or args.train_split) else 1500
     if any(len(pose) != 6 for pose in poses):
         parser.error("every start is six numbers")
     if args.prior_work and not args.prior_work.is_dir():
@@ -81,6 +87,18 @@ def main():
         parser.error("--eval-module/--eval-suite requires --prior-work")
     if args.dev_report and not args.dev_report.is_file():
         parser.error(f"{args.dev_report} is not a file")
+    if args.train_split:
+        if not args.train_split.is_file():
+            parser.error(f"{args.train_split} is not a file")
+        raw_train = json.loads(args.train_split.read_text())
+        garments_map = raw_train.get("garments") if isinstance(raw_train, dict) else None
+        if not isinstance(garments_map, dict) or not any(garments_map.values()):
+            parser.error(f"{args.train_split} must contain a non-empty 'garments' dict")
+        # Ensure initial lift check & sim boot use a garment from the train split.
+        if args.kind not in garments_map or args.garment not in garments_map[args.kind]:
+            first_kind = next(k for k, v in garments_map.items() if v)
+            args.kind = first_kind
+            args.garment = garments_map[first_kind][0]
     repo = Path(__file__).resolve().parents[1]
     rho = Path.home() / "proj/rho-agent"
     key = ""
@@ -110,6 +128,8 @@ def main():
             mode = "practice-prior-work"
         if args.dev_report:
             shutil.copy(args.dev_report, stage / "dev-report.md")
+        if args.train_split:
+            shutil.copy(args.train_split, stage / "train-split.json")
         if args.eval_suite:
             shutil.copy(args.eval_suite, stage / "eval-suite.json")
             mode = "eval-suite"
@@ -134,6 +154,8 @@ def main():
                           "LAUNDRY_CONSOLIDATE": "0" if args.no_consolidate else "1",
                           "LAUNDRY_EVAL_MODULE": args.eval_module or "",
                           "LAUNDRY_HAS_DEV_REPORT": "1" if args.dev_report else "0",
+                          "LAUNDRY_PRACTICE_POOL": "1" if args.train_split else "0",
+                          "LAUNDRY_SEED_BASE": str(args.seed_base),
                           "LAUNDRY_EVAL_AGENT": "1" if args.eval_agent else "0",
                           "LAUNDRY_MAX_COST": repr(args.max_cost)})
         if key:

@@ -117,7 +117,8 @@ A session may give you multiple episodes and multiple garment starts:
 
 - `obs = r.reset()` abandons the current episode (or starts the next after a `done` response) and advances to the **next garment start** with the garment laid out flat, the arms at rest, and a full `remaining`.
 - `obs = r.reset(same_start=True)` retries the **exact same garment start** so you can isolate and verify a bug fix without the garment shifting. Same-start retries are capped at `spec()["max_attempts_per_start"]` attempts per start, and are never allowed after a start has already folded (`success` always requires advancing to a different start via `r.reset()`). Check `obs["can_retry_same_start"]` to see whether a retry is allowed.
-- Both raise when `episodes_left` is zero. Files in `work/` carry over across episodes and sessions; the garment's state does not.
+- In multi-garment practice sessions (`"practice_pool"` in `r.spec()`), `obs = r.reset(category="pant_long")` (choosing from `"pant_short"`, `"pant_long"`, `"top_short"`, `"top_long"`, optionally with `garment_index=0..N-1`) switches garments in place (~5 s) with a fresh random pose. During those practice sessions `obs["practice_category"]` names the current category, **but evaluation sessions never provide `practice_category`**—your folding entrypoint (`python -m work.fold`) must detect the garment category from camera/depth observations alone.
+- All reset calls raise when `episodes_left` is zero. Files in `work/` carry over across episodes and sessions; the garment's state does not.
 
 The session ends if no targets arrive before `stall_seconds_left` runs out, so submit at least every 6 minutes; a one-step hold is enough. Between episodes the same clock runs until you call `r.reset()`.
 

@@ -96,22 +96,38 @@ def main():
     parser.add_argument("--model", default="claude-fable-5-2",
                         choices=["gpt-6.2-sol", "gpt-6.2-astra", "claude-fable-5-2"])
     parser.add_argument("--reasoning-effort", default="medium", choices=["low", "medium", "high"])
+    parser.add_argument("--mode", default="agent-driven",
+                        choices=["agent-driven", "single-category"],
+                        help="agent-driven: agent switches freely across splits/train.json; "
+                             "single-category: outer loop picks one weakest category per round")
     parser.add_argument("--budget", type=int, default=600)
-    parser.add_argument("--episodes", type=int, default=16)
+    parser.add_argument("--episodes", type=int, default=None,
+                        help="episodes per round (defaults to 150 for agent-driven, 16 for single-category)")
     parser.add_argument("--max-attempts-per-start", type=int, default=3)
     parser.add_argument("--seeds-per-round", type=int, default=8)
-    parser.add_argument("--max-cost-per-round", type=float, default=12.0)
-    parser.add_argument("--max-total-cost", type=float, default=60.0)
-    parser.add_argument("--max-rounds", type=int, default=12)
+    parser.add_argument("--max-cost-per-round", type=float, default=None,
+                        help="per-round USD cap (defaults to 15.0 for agent-driven, 10.0 for single-category)")
+    parser.add_argument("--max-total-cost", type=float, default=40.0)
+    parser.add_argument("--max-rounds", type=int, default=None,
+                        help="max rounds (defaults to 4 for agent-driven, 8 for single-category)")
     parser.add_argument("--target-rate", type=float, default=0.80)
     parser.add_argument("--min-category-rate", type=float, default=0.625)
-    parser.add_argument("--plateau-rounds", type=int, default=3)
+    parser.add_argument("--plateau-rounds", type=int, default=None,
+                        help="consecutive discards before stopping (defaults to 2 for agent-driven, 3 for single-category)")
     parser.add_argument("--max-category-drop", type=int, default=1)
     parser.add_argument("--sky-python", type=Path,
                         default=Path.home() / ".local/share/uv/tools/skypilot/bin/python")
     parser.add_argument("--dry-run", action="store_true",
                         help="print planned commands without launching SkyPilot jobs")
     args = parser.parse_args()
+    if args.episodes is None:
+        args.episodes = 150 if args.mode == "agent-driven" else 16
+    if args.max_cost_per_round is None:
+        args.max_cost_per_round = 15.0 if args.mode == "agent-driven" else 10.0
+    if args.max_rounds is None:
+        args.max_rounds = 4 if args.mode == "agent-driven" else 8
+    if args.plateau_rounds is None:
+        args.plateau_rounds = 2 if args.mode == "agent-driven" else 3
 
     run_dir = args.run_dir.resolve()
     run_dir.mkdir(parents=True, exist_ok=True)
@@ -161,30 +177,57 @@ def main():
             print(f"Stopping: total spend ${state['total_cost_usd']:.2f} >= ${args.max_total_cost:.2f}.", flush=True)
             break
 
-        target = pick_next_target(train_garments, champion_summary, round_idx, args.seeds_per_round)
         lessons = lessons_path.read_text() if lessons_path.is_file() else ""
         dev_report_path = run_dir / f"round-{round_idx:02d}-dev-report.md"
         dev_report_path.write_text(render_dev_report(champion_summary, lessons))
 
-        print(
-            f"\n=== Round {round_idx}: Researcher ({args.model}) on {target['garment']} ({target['kind']}) "
-            f"seeds={target['seeds'][0]}..{target['seeds'][-1]} ===",
-            flush=True,
-        )
         remaining_cap = max(1.0, min(args.max_cost_per_round, args.max_total_cost - state["total_cost_usd"]))
-        practice_res = _run_submit(args.sky_python, [
-            "--garment", target["garment"],
-            "--kind", target["kind"],
-            "--seeds", *[str(s) for s in target["seeds"]],
-            "--episodes", str(args.episodes),
-            "--max-attempts-per-start", str(args.max_attempts_per_start),
-            "--budget", str(args.budget),
-            "--prior-work", str(champion_dir),
-            "--dev-report", str(dev_report_path),
-            "--model", args.model,
-            "--reasoning-effort", args.reasoning_effort,
-            "--max-cost", f"{remaining_cap:.2f}",
-        ], args.dry_run)
+        if args.mode == "agent-driven":
+            seed_base = 100 + ((round_idx - 1) * 200) % 600
+            target = {"kind": "all", "garment": "train_pool"}
+            print(
+                f"\n=== Round {round_idx}: Agent-driven multi-garment practice ({args.model}, "
+                f"cap=${remaining_cap:.2f}, seed_base={seed_base}) ===",
+                flush=True,
+            )
+            submit_args = [
+                "--train-split", str(args.train_split),
+                "--seed-base", str(seed_base),
+                "--episodes", str(args.episodes),
+                "--max-attempts-per-start", str(args.max_attempts_per_start),
+                "--budget", str(args.budget),
+                "--prior-work", str(champion_dir),
+                "--dev-report", str(dev_report_path),
+                "--model", args.model,
+                "--reasoning-effort", args.reasoning_effort,
+                "--max-cost", f"{remaining_cap:.2f}",
+            ]
+        else:
+            last_discarded = state.get("last_discarded_category")
+            skip = {last_discarded} if last_discarded else None
+            target = pick_next_target(
+                train_garments, champion_summary, round_idx, args.seeds_per_round,
+                skip_categories=skip,
+            )
+            print(
+                f"\n=== Round {round_idx}: Practice ({args.model}) on {target['garment']} ({target['kind']}) "
+                f"seeds={target['seeds'][0]}..{target['seeds'][-1]} ===",
+                flush=True,
+            )
+            submit_args = [
+                "--garment", target["garment"],
+                "--kind", target["kind"],
+                "--seeds", *[str(s) for s in target["seeds"]],
+                "--episodes", str(args.episodes),
+                "--max-attempts-per-start", str(args.max_attempts_per_start),
+                "--budget", str(args.budget),
+                "--prior-work", str(champion_dir),
+                "--dev-report", str(dev_report_path),
+                "--model", args.model,
+                "--reasoning-effort", args.reasoning_effort,
+                "--max-cost", f"{remaining_cap:.2f}",
+            ]
+        practice_res = _run_submit(args.sky_python, submit_args, args.dry_run)
         if args.dry_run:
             print("[dry-run] Would next run zero-shot Dev verifier and KEEP/DISCARD.")
             return
@@ -211,8 +254,10 @@ def main():
             champion_summary = candidate_summary
             champion_summary_path.write_text(json.dumps(champion_summary, indent=2))
             state["plateau"] = 0
+            state["last_discarded_category"] = None
         else:
             state["plateau"] += 1
+            state["last_discarded_category"] = target["kind"] if args.mode == "single-category" else None
             actor_summary = ""
             agent_file = practice_dir / "agent-result.json"
             if agent_file.is_file():

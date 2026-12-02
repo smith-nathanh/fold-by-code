@@ -27,15 +27,37 @@ class Session:
 
     def __init__(self, garment, kind, seed, budget, log, timeout=500, episodes=1,
                  frames=None, frame_every=5, poses=None,
-                 choose_pose=False, max_attempts_per_start=3, tasks=None):
+                 choose_pose=False, max_attempts_per_start=3, tasks=None,
+                 practice_pool=None, seed_base=100):
         if max_attempts_per_start <= 0:
             raise ValueError("max_attempts_per_start must be positive")
-        if tasks is not None:
+        self.practice_pool = None
+        self.practice_cursors = {}
+        self.practice_seed_base = int(seed_base)
+        self.practice_seed_step = 0
+        self.next_practice_request = None
+        if practice_pool is not None:
+            pool = {str(k): [str(g) for g in v] for k, v in practice_pool.items() if v}
+            if not pool:
+                raise ValueError("practice_pool must have at least one non-empty category")
+            self.practice_pool = pool
+            self.practice_cursors = {k: 0 for k in pool}
+            start_kind = kind if kind in pool else next(iter(pool))
+            if garment in pool[start_kind]:
+                start_idx = pool[start_kind].index(garment)
+            else:
+                start_idx = 0
+            self.practice_cursors[start_kind] = (start_idx + 1) % len(pool[start_kind])
+            self.tasks = [self._make_practice_task(start_kind, start_idx)]
+            self.poses = None
+            self.varied_starts = True
+        elif tasks is not None:
             tasks = [dict(t) for t in tasks]
             if not tasks:
                 raise ValueError("tasks must not be empty")
             self.tasks = tasks
             self.poses = None
+            self.varied_starts = len(self.tasks) > 1
         else:
             if poses is not None:
                 poses = list(poses)
@@ -48,7 +70,7 @@ class Session:
             else:
                 self.tasks = [{"garment": garment, "kind": kind, "seed": seed}]
             self.poses = poses
-        self.varied_starts = len(self.tasks) > 1
+            self.varied_starts = len(self.tasks) > 1
         self.max_attempts_per_start = max_attempts_per_start
         self.task = dict(ep_idx=0, stop_on_success=True)
         self._apply_task(0)
@@ -80,6 +102,21 @@ class Session:
         self.next_wanted = False
         self.ended = None  # why the whole session stopped
         self.start = monotonic()
+
+    def _make_practice_task(self, category, garment_index):
+        pool = self.practice_pool[category]
+        idx = int(garment_index) % len(pool)
+        # Keep practice seeds strictly inside [seed_base, seed_base + 799] so
+        # they stay disjoint from Dev (1000..1003) and Test (9000..9009).
+        seed = self.practice_seed_base + (self.practice_seed_step % 800)
+        self.practice_seed_step += 1
+        return {
+            "garment": pool[idx],
+            "kind": category,
+            "seed": seed,
+            "reseed_garment_rng": True,
+            "garment_index": idx,
+        }
 
     def _apply_task(self, index):
         spec = self.tasks[index]
@@ -160,17 +197,22 @@ class Session:
                 waited = monotonic() - self.frame_at
                 return {**self.frame, "stall_seconds_left": round(self.timeout - waited, 1)}
             if path == "/actor/spec":
-                return {"action_budget": self.budget, "episodes": self.episodes,
+                spec = {"action_budget": self.budget, "episodes": self.episodes,
                         "starts": self._starts_total(), "varied_starts": self.varied_starts,
                         "max_attempts_per_start": (self.max_attempts_per_start
                                                    if self.varied_starts else self.episodes),
                         "max_chunk": MAX_CHUNK,
                         "stall_timeout_s": self.timeout, "cameras": ["top", "left", "right"],
                         "scene": self.scene}
+                if self.practice_pool is not None:
+                    spec["practice_pool"] = {k: len(v) for k, v in self.practice_pool.items()}
+                return spec
             if path == "/actor/reset":
                 if self.ended or self.episode + 1 >= self.episodes:
                     raise ValueError("no episodes left in this session")
                 same_start = bool(data.get("same_start", False))
+                category = data.get("category")
+                garment_index = data.get("garment_index")
                 pose = data.get("pose")
                 if pose is not None:
                     if not self.choose_pose:
@@ -178,6 +220,26 @@ class Session:
                     if not isinstance(pose, list) or len(pose) != 6 or not all(
                             type(x) in (int, float) and math.isfinite(x) for x in pose):
                         raise ValueError("a pose is six finite numbers: x, y, z, roll, pitch, yaw")
+                if category is not None or garment_index is not None:
+                    if self.practice_pool is None:
+                        raise ValueError("this session does not allow switching garment categories")
+                    if same_start:
+                        raise ValueError("cannot combine same_start=True with category or garment_index")
+                    chosen_cat = self.tasks[self.start_index]["kind"] if category is None else str(category)
+                    if chosen_cat not in self.practice_pool:
+                        raise ValueError(
+                            f"unknown category {chosen_cat!r}; expected one of {sorted(self.practice_pool)}"
+                        )
+                    if garment_index is not None:
+                        if type(garment_index) is not int or not (0 <= garment_index < len(self.practice_pool[chosen_cat])):
+                            raise ValueError(
+                                f"garment_index must be an int in 0..{len(self.practice_pool[chosen_cat]) - 1}"
+                            )
+                    self.next_practice_request = (chosen_cat, garment_index)
+                elif self.practice_pool is not None and not same_start:
+                    self.next_practice_request = (self.tasks[self.start_index]["kind"], None)
+                else:
+                    self.next_practice_request = None
                 if same_start and self.varied_starts:
                     if self.episode_ended == "success" or self.start_index in self.starts_folded:
                         raise ValueError("this start is already folded; call reset() to move to the next start")
@@ -241,7 +303,21 @@ class Session:
                     self.last_observation = None
                     self.next_wanted = False
                     self.task["ep_idx"] = self.episode
-                    if self.varied_starts:
+                    if self.practice_pool is not None:
+                        if self.next_same_start:
+                            self.start_attempt += 1
+                        else:
+                            req_cat, req_idx = self.next_practice_request or (self.tasks[self.start_index]["kind"], None)
+                            pool = self.practice_pool[req_cat]
+                            if req_idx is None:
+                                req_idx = self.practice_cursors[req_cat]
+                            self.practice_cursors[req_cat] = (req_idx + 1) % len(pool)
+                            self.tasks.append(self._make_practice_task(req_cat, req_idx))
+                            self.start_index = len(self.tasks) - 1
+                            self.start_attempt = 0
+                        self._apply_task(self.start_index)
+                        self.next_practice_request = None
+                    elif self.varied_starts:
                         if self.next_same_start:
                             self.start_attempt += 1
                         else:
@@ -327,6 +403,10 @@ class Session:
                     "remaining": self.budget - self.steps,
                     **snapshot,
                 }
+                if self.practice_pool is not None:
+                    cur = self.tasks[self.start_index]
+                    self.frame["practice_category"] = cur["kind"]
+                    self.frame["practice_garment_index"] = cur["garment_index"]
                 self.frame_at = monotonic()
                 self.changed.notify_all()
                 if not self.changed.wait_for(lambda: self.pending or self.episode_ended, self.timeout):
@@ -379,6 +459,10 @@ def main():
                         help="varied per-episode random seeds for --garment (uses LeHome's full pose distribution)")
     parser.add_argument("--tasks", type=Path,
                         help="JSON list of task dicts ({garment, kind, seed, pose?}) instead of --garment")
+    parser.add_argument("--practice-pool", type=Path,
+                        help="JSON train split ({garments: {kind: [garment, ...]}}) allowing agent-chosen category switches")
+    parser.add_argument("--seed-base", type=int, default=100,
+                        help="starting practice seed for --practice-pool (stays in seed_base..seed_base+799)")
     parser.add_argument("--budget", type=int, default=600, help="actions per episode")
     parser.add_argument("--episodes", type=int, default=1,
                         help="episodes the actor may run")
@@ -398,11 +482,20 @@ def main():
     args = parser.parse_args()
     if args.budget <= 0 or args.episodes <= 0 or args.max_attempts_per_start <= 0:
         parser.error("--budget, --episodes and --max-attempts-per-start must be positive")
-    if not args.tasks and not args.garment:
-        parser.error("provide either --garment or --tasks")
+    if not args.tasks and not args.garment and not args.practice_pool:
+        parser.error("provide --garment, --tasks, or --practice-pool")
     tasks = None
     poses = None
-    if args.tasks:
+    practice_pool = None
+    if args.practice_pool:
+        raw_pool = json.loads(args.practice_pool.read_text())
+        if isinstance(raw_pool, dict) and isinstance(raw_pool.get("garments"), dict):
+            practice_pool = raw_pool["garments"]
+        elif isinstance(raw_pool, dict):
+            practice_pool = {k: v for k, v in raw_pool.items() if isinstance(v, list)}
+        if not practice_pool:
+            parser.error("--practice-pool must be a non-empty {category: [garment, ...]} JSON")
+    elif args.tasks:
         raw_tasks = json.loads(args.tasks.read_text())
         if not isinstance(raw_tasks, list) or not raw_tasks:
             parser.error("--tasks must be a non-empty JSON list")
@@ -425,13 +518,15 @@ def main():
     args.log.parent.mkdir(parents=True, exist_ok=True)
     os.umask(0o077)
     with args.log.open("x") as log:
-        session = Session(args.garment or tasks[0]["garment"],
+        session = Session(args.garment or (tasks[0]["garment"] if tasks else None),
                           args.kind if not tasks else tasks[0]["kind"],
                           args.seed, args.budget, log,
                           episodes=args.episodes, frames=args.frames,
                           frame_every=args.frame_every, timeout=args.timeout,
                           choose_pose=args.choose_pose,
                           poses=poses, tasks=tasks,
+                          practice_pool=practice_pool,
+                          seed_base=args.seed_base,
                           max_attempts_per_start=args.max_attempts_per_start)
         with server_for(session, args.port) as server:
             url_file = args.log.with_suffix(args.log.suffix + ".sim-url")

@@ -120,6 +120,16 @@ def launch_with_observer(args):
         else:
             env.garment_rng = np.random.default_rng(seed_int)
 
+    def _apply_task_rng(env, task):
+        if "rng" not in start_state:
+            start_state["rng"] = env.garment_rng.get_state()
+        if task.get("initial_pose") is not None:
+            env.garment_rng.set_state(start_state["rng"])
+        elif task.get("reseed_garment_rng") and task.get("seed") is not None:
+            _reseed_garment_rng(env, task.get("garment_name", ""), task["seed"])
+        else:
+            env.garment_rng.set_state(start_state["rng"])
+
     def post_with_same_start(policy, endpoint, data):
         """Control the garment layout for each episode.
 
@@ -128,32 +138,32 @@ def launch_with_observer(args):
         ``reseed_garment_rng`` (for varied seeded starts without explicit poses),
         deterministically reseeds the RNG from (garment_name, seed) so distinct
         seeds span the full workspace while ``same_start=True`` repeats exactly.
+        Applied both on /next_task and right before env.reset() so in-place
+        env.switch_garment() calls never clobber the requested seed.
         """
         reply = post(policy, endpoint, data)
         env = getattr(policy, "_env", None)
         if endpoint == "/next_task" and env is not None and not reply.get("shutdown"):
-            if "rng" not in start_state:
-                start_state["rng"] = env.garment_rng.get_state()
+            if not start_state.get("hooked"):
+                start_state["hooked"] = True
                 place_garment_on_reset(env)
-            if reply.get("initial_pose") is not None:
-                env.garment_rng.set_state(start_state["rng"])
-            elif reply.get("reseed_garment_rng") and reply.get("seed") is not None:
-                _reseed_garment_rng(env, reply.get("garment_name", ""), reply["seed"])
-            else:
-                env.garment_rng.set_state(start_state["rng"])
+            start_state["task"] = dict(reply)
             start_state["pose"] = reply.get("initial_pose")
+            _apply_task_rng(env, start_state["task"])
         return reply
 
     def place_garment_on_reset(env):
-        """Put the garment where the bridge asks, as LeHome's own replay tool does.
+        """Apply seeded RNG / explicit pose right around env.reset().
 
-        That tool resets, sets the recorded pose, then lets the cloth settle. The
-        evaluation loop settles right after its reset, so setting the pose inside
-        the reset keeps the same order.
+        Running _apply_task_rng here (after remote_loop's env.switch_garment)
+        guarantees deterministic per-(garment, seed) layouts even when garments
+        are switched in place mid-session.
         """
         reset = env.reset
 
         def reset_and_place(*args, **kwargs):
+            if start_state.get("task") is not None:
+                _apply_task_rng(env, start_state["task"])
             result = reset(*args, **kwargs)
             if start_state.get("pose") is not None:
                 env.set_all_pose({"Garment": list(start_state["pose"])})

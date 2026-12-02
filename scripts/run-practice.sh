@@ -46,18 +46,22 @@ for rule in "-d 169.254.169.254 -j REJECT" "-o lo -p tcp ! --dport 8765 -j REJEC
   sudo iptables -C OUTPUT -m owner --uid-owner laundryactor $rule 2>/dev/null ||
     sudo iptables -I OUTPUT -m owner --uid-owner laundryactor $rule
 done
-# submit-practice.py --start-pose/--starts or --seeds names varied garment starts.
+# submit-practice.py --train-split, --start-pose/--starts, or --seeds configures starts.
 pose=()
 seeds=()
+pool=()
 starts=same
-if [[ -n ${LAUNDRY_SEEDS:-} ]]; then
+if [[ ${LAUNDRY_PRACTICE_POOL:-0} == 1 && -f train-split.json ]]; then
+  pool=(--practice-pool train-split.json --seed-base "${LAUNDRY_SEED_BASE:-100}")
+  starts=practice_pool
+elif [[ -n ${LAUNDRY_SEEDS:-} ]]; then
   read -r -a seeds <<< "--seeds $LAUNDRY_SEEDS"
   if (( ${#seeds[@]} > 2 )); then starts=varied; fi
 elif [[ ${LAUNDRY_POSE:-seed} != seed ]]; then
   read -r -a pose <<< "--pose $LAUNDRY_POSE"
   if (( ${#pose[@]} > 7 )); then starts=varied; fi
 fi
-uv run --locked python -m laundry_robot.bridge --garment "${LAUNDRY_GARMENT:-Top_Long_Seen_0}" --kind "${LAUNDRY_KIND:-top_long}" --seed 0 --budget "${LAUNDRY_BUDGET:-1500}" --episodes "${LAUNDRY_EPISODES:-4}" --max-attempts-per-start "${LAUNDRY_MAX_ATTEMPTS_PER_START:-3}" ${pose[@]+"${pose[@]}"} ${seeds[@]+"${seeds[@]}"} --frames "$out/frames" --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
+uv run --locked python -m laundry_robot.bridge --garment "${LAUNDRY_GARMENT:-Top_Long_Seen_0}" --kind "${LAUNDRY_KIND:-top_long}" --seed 0 --budget "${LAUNDRY_BUDGET:-1500}" --episodes "${LAUNDRY_EPISODES:-4}" --max-attempts-per-start "${LAUNDRY_MAX_ATTEMPTS_PER_START:-3}" ${pool[@]+"${pool[@]}"} ${pose[@]+"${pose[@]}"} ${seeds[@]+"${seeds[@]}"} --frames "$out/frames" --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
 bridge=$!
 sim=""
 cleanup() {

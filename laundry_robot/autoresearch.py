@@ -57,8 +57,14 @@ def meets_target(summary: dict, target_rate: float, min_category_rate: float) ->
 
 
 def pick_next_target(train_garments: dict[str, list[str]], dev_summary: dict,
-                     round_idx: int, num_seeds: int = 8, seed_base: int = 100) -> dict:
-    """Choose the next practice garment and disjoint seed block from the weakest Dev category."""
+                     round_idx: int, num_seeds: int = 8, seed_base: int = 100,
+                     skip_categories: set[str] | None = None) -> dict:
+    """Choose the next practice garment and disjoint seed block from the weakest Dev category.
+
+    If ``skip_categories`` is given (e.g. a category that was just discarded),
+    prefer another lagging category when alternatives exist so plateau detection
+    never gets stuck retrying one hard category while others haven't been tried.
+    """
     available = [c for c in CATEGORIES if train_garments.get(c)]
     for c in train_garments:
         if c not in available and train_garments[c]:
@@ -66,10 +72,14 @@ def pick_next_target(train_garments: dict[str, list[str]], dev_summary: dict,
     if not available:
         raise ValueError("train_garments has no garments")
 
+    candidates = [c for c in available if not skip_categories or c not in skip_categories]
+    if not candidates:
+        candidates = available
+
     by_cat = dev_summary.get("by_category") or {}
     # Sort by lowest Dev rate, breaking ties by curriculum order.
     chosen_cat = min(
-        available,
+        candidates,
         key=lambda c: (float((by_cat.get(c) or {}).get("rate", 0.0)), available.index(c)),
     )
     pool = train_garments[chosen_cat]

@@ -26,15 +26,24 @@ class Robot:
         """Current paused frame, with each gripper's modelled pose and the time left."""
         return self._annotate(self._post("/actor/observe", {}))
 
-    def reset(self, same_start=False):
+    def reset(self, same_start=False, category=None, garment_index=None):
         """Abandon this episode and start the next.
 
         When starts vary across episodes, reset() advances to the next start and
         reset(same_start=True) retries the current start (up to the per-start
         attempt cap, and never after a fold has succeeded on that start).
+        In multi-garment practice sessions (see spec()["practice_pool"]), pass
+        category="pant_short"|"pant_long"|"top_short"|"top_long" (and optional
+        garment_index) to switch garments in place with a fresh random pose.
         Returns the new episode's first frame. Raises if no episodes are left.
         """
-        body = {"same_start": True} if same_start else {}
+        body = {}
+        if same_start:
+            body["same_start"] = True
+        if category is not None:
+            body["category"] = category
+        if garment_index is not None:
+            body["garment_index"] = garment_index
         return self._annotate(self._post("/actor/reset", body))
 
     def _annotate(self, obs):
