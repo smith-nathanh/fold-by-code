@@ -23,6 +23,7 @@ The simulator is paused whenever you hold an observation. Thinking, planning and
 | `episode`, `episodes_left` | Which episode this is, counting from 0, and how many more you may start |
 | `start_index`, `start_attempt` | Which garment start layout this episode uses (0-based) and which attempt on that start |
 | `starts_total`, `starts_folded`, `can_retry_same_start` | Distinct starts in this session, how many you have folded, and whether `r.reset(same_start=True)` is allowed |
+| `practice_category`, `practice_garment_index` | Present **only** in multi-garment practice sessions (`"practice_pool"` in `r.spec()`); **never** present during evaluation |
 | `joints` | 12 measured angles in radians, left arm then right. Within each arm: shoulder pan, shoulder lift, elbow flex, wrist flex, wrist roll, gripper |
 | `grippers` | Modelled XYZ, in that arm's own base frame, of the point between each gripper's jaws near the fingertips |
 | `grippers_world` | The same positions in the shared world frame |
@@ -124,26 +125,29 @@ The session ends if no targets arrive before `stall_seconds_left` runs out, so s
 
 ## What you are building
 
-Your job in this session is to fold the garment across as many distinct starts as you can, building and hardening your library as you go. Do not stop after your first fold if episodes remain—advance to new starts and test whether your code generalizes. Look, grasp, fold, check the result and fix what goes wrong.
+Your job in this session is to build and harden a reusable, camera-driven folding library in `work/` across as many distinct starts and garment categories as this session offers. Do not stop after your first fold if episodes remain—test on new poses and categories, fix what goes wrong, and verify generalizations.
 
-**Final evaluation target:** Your library will ultimately be evaluated on unseen starts and unseen garments with **one episode per garment (no resets) and a 600-step action budget**—even if a practice session gives you more steps or retries for exploration. Aim for clean, reliable, **first-try autonomous folds well under 600 steps** (ideally 200–450 steps, leaving room for a fast recovery if needed) without relying on manual pixel-picking.
+**Automated evaluation contract (`python -m work.fold`):** After a practice session, an automated zero-shot verifier runs **`python -m work.fold`** (with no CLI arguments, connecting via `Robot()`) on unseen starts and unseen garments across **all four categories** (`pant_short`, `pant_long`, `top_short`, `top_long`) with **one episode per trial (no resets, no `practice_category` key) and a 600-step action budget**.
+- `work/__init__.py` and `work/fold.py` MUST exist and be runnable directly via `python -m work.fold`.
+- `work.fold` must automatically classify the garment from camera/depth observations, complete a clean fold well under 600 steps (ideally 200–450 steps), and **never** call `r.reset()` or read `obs["practice_category"]`.
+- If `DEV_REPORT.md` is present in this directory, read it before acting—it reports the latest zero-shot validation scores per category and notes from any discarded rounds.
 
 Keep the workspace split cleanly by purpose:
 
 - **`scratch/` (ephemeral, NOT carried over):** put debug PNGs, raw `.npy` action dumps, and throwaway probe scripts here.
-- **`work/` (persistent Git repo, carried to the next agent):** keep only reusable library code, offline tests, lightweight observation fixtures, and a concise `work/README.md`. Commit clean milestones with `git -C work add -A && git -C work commit -m ...`.
+- **`work/` (persistent Git repo, carried to the next agent):** keep only reusable library code (including `work/__init__.py` and `work/fold.py`), offline tests, lightweight observation fixtures, and a concise `work/README.md`. Commit clean milestones with `git -C work add -A && git -C work commit -m ...`.
 
-When your episodes are over, `work/` (including its git history) is handed to another agent. It will face different starts, and in later sessions a different garment or a different kind of garment. It picks the repo up, folds with it, and keeps debugging, refactoring, and extending it, as you did. Over many sessions the aim is a system that folds many kinds of clothing.
+When your episodes are over, `work/` (including its git history) is evaluated zero-shot and, if it improves validation without regressing working categories, handed to the next session so the library can keep improving across all four garment categories.
 
-So the code is first for you to fold with now, and then for a capable colleague who was not here. Both ask for the same things:
+So the code is first for you to fold with now, and then for both the automated verifier and a capable colleague who was not here. All three ask for the same things:
 
 - **Build methods, not recordings.** A list of joint targets that folded this garment here will not fold it somewhere else, including in your own next start. Code that finds the garment in the camera/depth and acts relative to what it finds will.
 - **Optimize for first-try, autonomous folds under 600 steps.** Avoid slow redundant stages, overly conservative step counts, or workflows that depend on eyeballing pixels by hand when automatic camera/depth detection can do the job cleanly.
 - **Take what varies as input.** Where the garment lies, how it is turned, its size, color/pattern and outline, and which kind it is. Prefer depth/table-plane geometry over fragile color thresholds when locating cloth.
-- **Test offline and on every new start.** Consider saving compact observation snapshots (e.g., RGB + depth + scene) from starts you see in `work/fixtures/` so you and later agents can regression-test garment detection and IK planning offline across all prior starts in milliseconds before spending simulator steps. When a method fails on a new start, fix the method, not only this fold.
-- **Say what you verified and what you did not.** Note in `work/README.md` which starts and garments a method has worked on, how often, step counts, whether it ran autonomously or needed manual overrides, and how it fails.
+- **Test offline and on every new start.** Save compact observation snapshots (e.g., RGB + depth + scene) from every category you practice in `work/fixtures/` so you and later agents can regression-test garment classification, perception, and IK planning offline across all four categories in milliseconds before spending simulator steps. When a method fails on a new start, fix the method, not only this fold.
+- **Say what you verified and what you did not.** Note in `work/README.md` which starts and categories a method has worked on, how often, step counts, whether it ran autonomously via `python -m work.fold`, and how it fails.
 - **Leave it tidy.** Keep throwaway files in `scratch/`, remove superseded scripts from `work/`, and commit your final library state in `work/`. Record dead ends as a sentence each, so they are not tried again.
 
-Choose the names, formats and layout inside `work/` yourself. If `work/` already holds files, they are this system so far: inspect `work/README.md` and `git -C work log`, identify where the library falls short of the 600-step first-try autonomous bar (or fails on new starts/garments), and improve, speed up, or replace what does not hold up.
+Aside from the required `python -m work.fold` entrypoint, choose the internal module names, formats and layout inside `work/` yourself. If `work/` already holds files, they are this system so far: inspect `work/README.md`, `DEV_REPORT.md` (if present), and `git -C work log`, identify where the library falls short of the 600-step first-try autonomous bar across all four categories, and improve, speed up, or replace what does not hold up.
 
 Use only the public Robot interface for sensing and acting.
