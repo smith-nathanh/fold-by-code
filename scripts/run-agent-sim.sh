@@ -33,6 +33,7 @@ os.execv(sys.executable, [
     "--headless", "--enable_cameras", "--device", "cpu",
     # Isaac's app aborts itself when its main loop stalls for 120 s. Ours stalls
     # by design while the actor thinks, so the hang detector is turned off.
-    "--kit_args", "--/app/hangDetector/enabled=false",
+    # Use --kit_args=... so argparse does not treat the leading "--" as a flag.
+    "--kit_args=--/app/hangDetector/enabled=false",
 ])
 PYTHON
