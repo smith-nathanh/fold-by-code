@@ -1,8 +1,10 @@
 # fold-by-code
 
-Can a terminal coding agent write, debug, and evolve a reusable Python control library that folds deformable garments in simulation—without training a neural policy?
+Can a terminal coding agent write and evolve a reusable Python control library that folds deformable garments in simulation—without training a neural policy?
 
-`fold-by-code` pairs a coding agent ([rho-agent](https://github.com/smith-nathanh/rho-agent)) with the [LeHome Challenge](https://github.com/lehome-official/lehome-challenge) simulator (NVIDIA Isaac Sim 5.1, two 6-DOF SO-101 arms, an overhead RGB+depth camera, and two wrist RGB cameras). Rather than outputting raw actions token-by-token or training a VLA on demonstrations, the agent interacts with the simulator through a lightweight Python client (`foldkit`), inspects camera frames, writes geometry- and depth-driven folding code into a persistent Git-backed `work/` library, and hands that library forward across sessions for zero-shot evaluation. See [experiments/](experiments/README.md) for experiment logs and results.
+`fold-by-code` connects a coding agent ([rho-agent](https://github.com/smith-nathanh/rho-agent)) to the [LeHome Challenge](https://github.com/lehome-official/lehome-challenge) simulator (NVIDIA Isaac Sim 5.1, two 6-DOF SO-101 arms, an overhead RGB+depth camera, and two wrist RGB cameras). Instead of predicting low-level actions directly from a neural network, the agent inspects camera frames, writes geometry- and depth-driven Python code in a persistent `work/` library, and refines it across practice sessions until the resulting code can fold garments autonomously with no LLM in the loop.
+
+For full experiment write-ups and results, see [experiments/](experiments/README.md).
 
 <p align="center">
   <img src="media/autonomous-fold-179steps.gif" alt="Autonomous 179-step shorts fold by evolved work.fold library" width="480" />
@@ -12,11 +14,49 @@ Can a terminal coding agent write, debug, and evolve a reusable Python control l
 |---|---|---|
 | ![Start](media/fold-start.png) | ![Mid-carry](media/fold-mid.png) | ![Folded](media/fold-end.png) |
 
+## How the agent controls the robot
+
+The simulator pauses whenever the agent holds an observation—thinking, viewing images, and writing code cost zero simulation steps. From the terminal, the agent imports `foldkit.Robot` (talking over localhost HTTP to the evaluator's bridge) and runs a standard observe → plan → submit loop:
+
+1. **Observe (`r.observe()`):** Reads the three camera frames (overhead RGB + 480×640 depth, left/right wrist RGB), 12 measured joint angles (6 per arm: shoulder pan, shoulder lift, elbow flex, wrist flex, wrist roll, gripper), joint torques, modelled gripper poses, and remaining step/episode budgets.
+2. **Perceive & plan in Python:** Uses `foldkit` helpers to project overhead pixels/depth into 3D world coordinates (`r.locate`, `r.cloud`, `r.table_height`), convert to arm base frames (`r.to_base`), solve analytical 5-DOF SO-101 inverse kinematics (`r.ik_to`, `r.fk`), and generate smooth multi-step trajectories (`r.cartesian_path`, `r.joint_path`).
+3. **Submit action chunks (`r.submit(frame, rows)`):** Sends a list of up to 300 successive 12-angle absolute joint targets (in radians, left arm then right). The bridge steps Isaac Sim one target at a time, stops early as soon as LeHome's landmark fold checker detects `success` (or if physics diverges), and returns the resulting observation.
+4. **Build a reusable library (`work/`):** Rather than hardcoding joint trajectories for one start, the agent builds general perception, classification, grasping, and folding modules under `work/` with a standalone entrypoint (`python -m work.fold`), plus lightweight observation fixtures and offline regression tests. After practice, `python -m work.fold` is evaluated zero-shot (**$0 LLM**) on held-out garments and poses.
+
+## What the agent sees (isolated workspace)
+
+When a practice or evaluation run executes on the VM, the agent runs as an unprivileged user (`laundryactor`) inside a freshly staged workspace and **never** sees this repository, past experiments, data splits, simulator logs, or evaluator code (`bridge.py`, `eval_suite.py`).
+
+```text
+/var/tmp/laundry-practice-XXXXXXXX/workspace/
+├── TASK.md              # task brief, fold rules, and foldkit API reference
+├── DEV_REPORT.md        # (autoresearch rounds only) anonymized per-category Dev pass rates
+├── pyproject.toml       # Python environment metadata
+├── uv.lock
+├── .python-version
+├── foldkit/             # public client only (no bridge, eval_suite, or autoresearch)
+│   ├── __init__.py
+│   ├── client.py        # Robot HTTP client (observe, submit, reset, locate, table_height)
+│   ├── kinematics.py    # analytical SO-101 FK/IK, joint_path, cartesian_path
+│   ├── scene.py         # overhead depth decoding & world/camera transforms
+│   ├── png.py           # RGB/PNG encoding & decoding
+│   └── so101_chain.json # SO-101 URDF kinematic chain
+├── scratch/             # ephemeral debug PNGs and throwaway probes (not carried over)
+└── work/                # persistent Git repo carried between rounds (empty on Round 1)
+    ├── __init__.py
+    ├── fold.py          # autonomous entrypoint evaluated blind via `python -m work.fold`
+    ├── README.md        # agent's notes on verified behavior and dead ends
+    ├── fixtures/        # compact saved observations for fast offline testing
+    └── tests/           # agent's offline perception & planning regression tests
+```
+
+Evaluator files (`experiments/`, `splits/`, `scripts/`, logs) remain inside `chmod 700 "$HOME"`, `iptables` blocks `laundryactor` from all local ports except the bridge (`8765`) and cloud metadata (`169.254.169.254`), and a preflight script verifies isolation before the agent's first turn.
+
 ## Repository layout
 
 ```text
 fold-by-code/
-├── README.md        # overview, quick start, related work
+├── README.md        # overview, agent interface, quick start, related work
 ├── TASK.md          # the agent's task brief and foldkit API reference
 ├── foldkit/         # Python control client, HTTP bridge, kinematics, scene, eval suite, autoresearch
 ├── experiments/     # experiment logs and index (see experiments/README.md)
