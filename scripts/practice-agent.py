@@ -105,36 +105,54 @@ async def main():
             max_cost_usd=MAX_COST_USD)))
         carried_files = [p for p in (workspace / "work").iterdir()
                          if p.name not in (".git", ".gitignore")]
-        carried = ("work/ holds the library earlier sessions saved (with git history); "
-                   "read work/README.md and `git -C work log --oneline -n 10` before you act, "
-                   "identify where the current library falls short (step count, first-try reliability, "
-                   "autonomy without manual pixel picks, or new starts/garments), and refactor, "
-                   "speed up, or extend it cleanly. "
-                   if carried_files else "")
-        varied = os.environ.get("LAUNDRY_STARTS") == "varied"
-        if varied:
-            goal = (
-                "Read TASK.md. This is a multi-start practice session: your goal is to fold as "
-                "many distinct starts as you can using reusable camera-driven code in work/, not "
-                "just fold once and stop. Call r.spec() to see how many starts, episodes, and "
-                "retries per start you have. Use r.reset(same_start=True) when debugging a failed "
-                "attempt on the same start, and r.reset() to advance to the next start (a fold "
-                "always advances). "
+        eval_agent = os.environ.get("LAUNDRY_EVAL_AGENT") == "1"
+        has_dev_report = (workspace / "DEV_REPORT.md").exists()
+        dev_note = ("DEV_REPORT.md summarizes the latest zero-shot validation pass rates across "
+                    "garment categories and recent failed experiments; read it before you act. "
+                    if has_dev_report else "")
+        if eval_agent:
+            prompt = (
+                "Read TASK.md. This is a single-episode held-out evaluation trial (no resets; "
+                "call r.spec() for the action budget). "
+                "work/ holds the frozen folding library: read work/README.md, run its main "
+                "autonomous entrypoint (e.g. `python -m work.fold`) first, and inspect the result. "
+                "Only intervene manually using the library's primitives if it fails or leaves an "
+                "incomplete fold with steps remaining. Put any diagnostic photos in scratch/. "
+                f"You have at most {MAX_WALL_MINUTES} minutes, {MAX_TURNS} model calls and "
+                f"${MAX_COST_USD} of model spend."
             )
         else:
-            goal = (
-                "Read TASK.md and fold the garment. This is a practice session with several "
-                "episodes from the same start; r.spec() says how many. "
+            carried = ("work/ holds the library earlier sessions saved (with git history); "
+                       "read work/README.md and `git -C work log --oneline -n 10` before you act, "
+                       "identify where the current library falls short (step count, first-try reliability, "
+                       "autonomy without manual pixel picks, or new starts/garments), and refactor, "
+                       "speed up, or extend it cleanly. "
+                       if carried_files else "")
+            varied = os.environ.get("LAUNDRY_STARTS") == "varied"
+            if varied:
+                goal = (
+                    "Read TASK.md. This is a multi-start practice session: your goal is to fold as "
+                    "many distinct starts as you can using reusable camera-driven code in work/, not "
+                    "just fold once and stop. Call r.spec() to see how many starts, episodes, and "
+                    "retries per start you have. Use r.reset(same_start=True) when debugging a failed "
+                    "attempt on the same start, and r.reset() to advance to the next start (a fold "
+                    "always advances). "
+                )
+            else:
+                goal = (
+                    "Read TASK.md and fold the garment. This is a practice session with several "
+                    "episodes from the same start; r.spec() says how many. "
+                )
+            prompt = (
+                goal + carried + dev_note +
+                "Put debug photos, raw dumps and throwaway probes in scratch/ (not carried over); "
+                "keep only reusable code, docs, tests and lightweight observation fixtures in work/ "
+                "and commit milestones in work/. "
+                f"You have at most {MAX_WALL_MINUTES} minutes, {MAX_TURNS} model calls and "
+                f"${MAX_COST_USD} of model spend. The session stops without warning at whichever "
+                "comes first, so save anything worth keeping to work/ as you go."
             )
-        result = await session.run(
-            goal + carried +
-            "Put debug photos, raw dumps and throwaway probes in scratch/ (not carried over); "
-            "keep only reusable code, docs, tests and lightweight observation fixtures in work/ "
-            "and commit milestones in work/. "
-            f"You have at most {MAX_WALL_MINUTES} minutes, {MAX_TURNS} model calls and "
-            f"${MAX_COST_USD} of model spend. The session stops without warning at whichever "
-            "comes first, so save anything worth keeping to work/ as you go.",
-            max_turns=MAX_TURNS)
+        result = await session.run(prompt, max_turns=MAX_TURNS)
         (workspace.parent / "agent-result.json").write_text(json.dumps(
             dict(status=result.status, usage=result.usage, text=result.text), indent=2))
         print("Actor ended:", result.status, "usage:", result.usage, flush=True)
@@ -144,7 +162,7 @@ async def main():
         spent = float((result.usage or {}).get("total_cost_usd", 0.0))
         remaining_cost = MAX_COST_USD - spent
         remaining_wall = deadline - time.time()
-        if (os.environ.get("LAUNDRY_CONSOLIDATE", "1") != "0"
+        if (not eval_agent and os.environ.get("LAUNDRY_CONSOLIDATE", "1") != "0"
                 and remaining_cost >= 0.25 and remaining_wall >= 180):
             consolidate_cfg = AgentConfig(
                 model=model, base_url=base_url,

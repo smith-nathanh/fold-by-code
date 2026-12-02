@@ -26,6 +26,12 @@ def main():
                         help="replay this demonstrations file instead of running an agent")
     parser.add_argument("--eval-module",
                         help="run a frozen work/ Python module zero-shot across starts (no LLM; requires --prior-work)")
+    parser.add_argument("--eval-suite", type=Path,
+                        help="multi-garment JSON suite manifest for zero-shot --eval-module (no LLM)")
+    parser.add_argument("--dev-report", type=Path,
+                        help="optional sanitized DEV_REPORT.md to hand to a practice Researcher session")
+    parser.add_argument("--eval-agent", action="store_true",
+                        help="single-episode held-out eval with fresh agent + frozen work/ (no resets, no consolidation)")
     parser.add_argument("--debug-session", action="store_true",
                         help="run the simulator with no agent, for an operator to drive over SSH")
     parser.add_argument("--garment", default="Top_Long_Seen_0", help="LeHome garment name")
@@ -35,10 +41,12 @@ def main():
                         help="garment start for every episode: x y z roll pitch yaw")
     parser.add_argument("--starts", type=Path,
                         help="JSON list of garment starts, visited in order with optional per-start retries")
+    parser.add_argument("--seeds", type=int, nargs="+", metavar="S",
+                        help="varied per-episode random seeds for --garment (full workspace pose distribution)")
     parser.add_argument("--episodes", type=int, default=None,
-                        help="total episodes (defaults to len(--starts), or 4 without --starts)")
-    parser.add_argument("--budget", type=int, default=1500,
-                        help="action budget per episode")
+                        help="total episodes (defaults to len(--starts)/len(--seeds), 1 for --eval-agent, else 4)")
+    parser.add_argument("--budget", type=int, default=None,
+                        help="action budget per episode (defaults to 600 for eval modes, else 1500)")
     parser.add_argument("--max-attempts-per-start", type=int, default=3,
                         help="max attempts on one start before advancing when --starts is used")
     parser.add_argument("--model", default="gpt-6.2-sol",
@@ -51,18 +59,32 @@ def main():
     poses = [args.start_pose] if args.start_pose else []
     if args.starts:
         poses = [entry["pose"] for entry in json.loads(args.starts.read_text())]
+    if args.eval_agent:
+        args.episodes = 1
+        args.no_consolidate = True
     if args.episodes is None:
-        args.episodes = len(poses) if args.starts else 4
+        if args.starts:
+            args.episodes = len(poses)
+        elif args.seeds:
+            args.episodes = len(args.seeds)
+        else:
+            args.episodes = 4
+    if args.budget is None:
+        args.budget = 600 if (args.eval_module or args.eval_suite or args.eval_agent) else 1500
     if any(len(pose) != 6 for pose in poses):
         parser.error("every start is six numbers")
     if args.prior_work and not args.prior_work.is_dir():
         parser.error(f"{args.prior_work} is not a folder")
-    if args.eval_module and not args.prior_work:
-        parser.error("--eval-module requires --prior-work")
+    if args.eval_suite and not args.eval_module:
+        parser.error("--eval-suite requires --eval-module")
+    if (args.eval_module or args.eval_suite) and not args.prior_work:
+        parser.error("--eval-module/--eval-suite requires --prior-work")
+    if args.dev_report and not args.dev_report.is_file():
+        parser.error(f"{args.dev_report} is not a file")
     repo = Path(__file__).resolve().parents[1]
     rho = Path.home() / "proj/rho-agent"
     key = ""
-    if not (args.debug_session or args.replay_demos or args.eval_module):
+    if not (args.debug_session or args.replay_demos or args.eval_module or args.eval_suite):
         key_name = "ANTHROPIC_API_KEY" if args.model.startswith("claude-") else "OPENAI_API_KEY"
         key = dotenv_values(rho / ".env", interpolate=False).get(key_name)
         if not key:
@@ -86,7 +108,12 @@ def main():
             with tarfile.open(stage / "prior-work.tar", "w") as tar:
                 tar.add(args.prior_work, arcname="prior-work")
             mode = "practice-prior-work"
-        if args.eval_module:
+        if args.dev_report:
+            shutil.copy(args.dev_report, stage / "dev-report.md")
+        if args.eval_suite:
+            shutil.copy(args.eval_suite, stage / "eval-suite.json")
+            mode = "eval-suite"
+        elif args.eval_module:
             mode = "eval-work"
         if args.debug_session:
             mode = "debug"
@@ -98,6 +125,7 @@ def main():
         task.workdir = str(stage)
         task.update_envs({"LAUNDRY_GARMENT": args.garment, "LAUNDRY_KIND": args.kind,
                           "LAUNDRY_POSE": " ".join(repr(float(x)) for pose in poses for x in pose) or "seed",
+                          "LAUNDRY_SEEDS": " ".join(str(s) for s in (args.seeds or [])),
                           "LAUNDRY_BUDGET": str(args.budget),
                           "LAUNDRY_EPISODES": str(args.episodes),
                           "LAUNDRY_MAX_ATTEMPTS_PER_START": str(args.max_attempts_per_start),
@@ -105,6 +133,8 @@ def main():
                           "LAUNDRY_REASONING_EFFORT": args.reasoning_effort,
                           "LAUNDRY_CONSOLIDATE": "0" if args.no_consolidate else "1",
                           "LAUNDRY_EVAL_MODULE": args.eval_module or "",
+                          "LAUNDRY_HAS_DEV_REPORT": "1" if args.dev_report else "0",
+                          "LAUNDRY_EVAL_AGENT": "1" if args.eval_agent else "0",
                           "LAUNDRY_MAX_COST": repr(args.max_cost)})
         if key:
             task.update_secrets({"RHO_AGENT_API_KEY": key})

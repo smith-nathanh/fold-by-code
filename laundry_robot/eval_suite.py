@@ -1,0 +1,325 @@
+"""Zero-shot multi-garment evaluation suite for a frozen work/ library module.
+
+Groups tasks by (garment, kind), launches one simulator process per garment
+group (so mesh swaps never depend on hot-reloading USD assets), executes a
+frozen Python module (e.g. ``work.fold``) with no LLM in the loop, and writes:
+
+- ``suite-summary.json``: full evaluator-side breakdown by category & garment
+- ``dev-report.md``: sanitized report safe to hand to the next Researcher round
+  (per-category pass rates, step counts, and module stdout/stderr summaries;
+  never leaks garment filenames, Dev/Test seeds, poses, or scorer thresholds).
+"""
+from __future__ import annotations
+
+import argparse
+from collections import OrderedDict
+import json
+import os
+from pathlib import Path
+import statistics
+import subprocess
+from threading import Thread
+import time
+
+from .bridge import Session, server_for
+from .client import Robot
+
+CATEGORIES = ("pant_short", "pant_long", "top_short", "top_long")
+
+
+def load_suite(path: Path) -> tuple[str, list[dict]]:
+    """Load a suite manifest JSON (either a list of tasks or {name, tasks})."""
+    raw = json.loads(Path(path).read_text())
+    if isinstance(raw, list):
+        name, tasks = Path(path).stem, raw
+    elif isinstance(raw, dict) and isinstance(raw.get("tasks"), list):
+        name, tasks = str(raw.get("name") or Path(path).stem), raw["tasks"]
+    else:
+        raise ValueError("suite manifest must be a JSON list or {name, tasks} object")
+    if not tasks:
+        raise ValueError("suite manifest has no tasks")
+    normalized = []
+    for entry in tasks:
+        item = {
+            "garment": str(entry["garment"]),
+            "kind": str(entry["kind"]),
+            "seed": int(entry.get("seed", 0)),
+        }
+        if entry.get("pose") is not None:
+            item["pose"] = [float(x) for x in entry["pose"]]
+        else:
+            item["reseed_garment_rng"] = True
+        normalized.append(item)
+    return name, normalized
+
+
+def group_tasks_by_garment(tasks: list[dict]) -> list[tuple[tuple[str, str], list[dict]]]:
+    """Group tasks by (garment, kind), preserving first-seen order."""
+    groups: OrderedDict[tuple[str, str], list[dict]] = OrderedDict()
+    for task in tasks:
+        key = (task["garment"], task["kind"])
+        groups.setdefault(key, []).append(task)
+    return list(groups.items())
+
+
+def summarize_suite(episodes: list[dict], module: str, suite_name: str = "") -> dict:
+    """Compute scalar and per-category/per-garment metrics from episode records."""
+    total = len(episodes)
+    folded_steps = [e["steps"] for e in episodes if e.get("reason") == "success" and e.get("steps") is not None]
+    folded = sum(1 for e in episodes if e.get("reason") == "success")
+    unstable = sum(1 for e in episodes if e.get("reason") == "simulator_unstable")
+    errors = sum(1 for e in episodes if e.get("returncode", 0) != 0 or e.get("error"))
+
+    by_category: dict[str, dict] = {}
+    seen_cats = [c for c in CATEGORIES if any(e.get("kind") == c for e in episodes)]
+    for e in episodes:
+        if e.get("kind") not in seen_cats:
+            seen_cats.append(e.get("kind"))
+    for kind in seen_cats:
+        rows = [e for e in episodes if e.get("kind") == kind]
+        c_folded = sum(1 for e in rows if e.get("reason") == "success")
+        c_steps = [e["steps"] for e in rows if e.get("reason") == "success" and e.get("steps") is not None]
+        by_category[kind] = {
+            "folded": c_folded,
+            "total": len(rows),
+            "rate": round(c_folded / len(rows), 4) if rows else 0.0,
+            "median_steps": round(float(statistics.median(c_steps)), 1) if c_steps else None,
+            "unstable": sum(1 for e in rows if e.get("reason") == "simulator_unstable"),
+            "errors": sum(1 for e in rows if e.get("returncode", 0) != 0 or e.get("error")),
+        }
+
+    by_garment: dict[str, dict] = {}
+    for e in episodes:
+        g = e.get("garment", "unknown")
+        slot = by_garment.setdefault(g, {"kind": e.get("kind"), "folded": 0, "total": 0})
+        slot["total"] += 1
+        if e.get("reason") == "success":
+            slot["folded"] += 1
+    for slot in by_garment.values():
+        slot["rate"] = round(slot["folded"] / slot["total"], 4) if slot["total"] else 0.0
+
+    return {
+        "suite": suite_name,
+        "module": module,
+        "total": total,
+        "folded": folded,
+        "rate": round(folded / total, 4) if total else 0.0,
+        "median_steps_folded": round(float(statistics.median(folded_steps)), 1) if folded_steps else None,
+        "unstable": unstable,
+        "errors": errors,
+        "by_category": by_category,
+        "by_garment": by_garment,
+        "episodes": episodes,
+    }
+
+
+def render_dev_report(summary: dict, failed_lessons: str = "") -> str:
+    """Render a sanitized Dev validation report safe to share with the next Researcher.
+
+    Deliberately omits garment filenames, Dev seeds/poses, and scorer internals.
+    """
+    med = summary.get("median_steps_folded")
+    med_str = f"{med:.0f}" if med is not None else "n/a"
+    lines = [
+        f"# Zero-Shot Validation Report (`python -m {summary['module']}`)",
+        "",
+        f"- **Overall:** {summary['folded']}/{summary['total']} folded ({summary['rate'] * 100:.1f}%)",
+        f"- **Median steps on folds:** {med_str}",
+        f"- **Simulator unstable:** {summary['unstable']} | **Module errors:** {summary['errors']}",
+        "",
+        "## By garment category",
+        "",
+        "| Category | Folded | Rate | Median steps | Unstable | Errors |",
+        "|---|---:|---:|---:|---:|---:|",
+    ]
+    for kind, stats in summary.get("by_category", {}).items():
+        c_med = f"{stats['median_steps']:.0f}" if stats["median_steps"] is not None else "–"
+        lines.append(
+            f"| `{kind}` | {stats['folded']}/{stats['total']} | {stats['rate'] * 100:.1f}% | "
+            f"{c_med} | {stats['unstable']} | {stats['errors']} |"
+        )
+
+    lines += ["", "## Failure diagnostics (anonymized, no held-out IDs)", ""]
+    any_fail = False
+    for kind in summary.get("by_category", {}):
+        fails = [e for e in summary.get("episodes", [])
+                 if e.get("kind") == kind and e.get("reason") != "success"]
+        if not fails:
+            continue
+        any_fail = True
+        lines.append(f"### `{kind}` ({len(fails)} failed)")
+        for idx, e in enumerate(fails[:6], 1):
+            reason = e.get("reason") or e.get("error") or "unknown"
+            steps = e.get("steps")
+            snippet = ""
+            if e.get("returncode", 0) != 0 and (e.get("stderr") or "").strip():
+                snippet = " | stderr: " + e["stderr"].strip().splitlines()[-1][:180]
+            elif (e.get("stdout") or "").strip():
+                out_lines = [ln.strip() for ln in e["stdout"].strip().splitlines() if ln.strip()]
+                snippet = " | last log: " + " ; ".join(out_lines[-2:])[:180]
+            lines.append(f"- Trial {idx}: `reason={reason}`, `steps={steps}`, `rc={e.get('returncode', 0)}`{snippet}")
+        if len(fails) > 6:
+            lines.append(f"- *(+{len(fails) - 6} more failures in `{kind}`)*")
+        lines.append("")
+    if not any_fail:
+        lines.append("All validation trials folded cleanly!")
+        lines.append("")
+
+    if failed_lessons.strip():
+        lines += ["## Lessons from recently discarded autoresearch rounds", "", failed_lessons.strip(), ""]
+
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def _run_module_cmd(actor_python: Path, workspace: Path, module: str, url: str,
+                    actor_user: str | None, timeout: int = 300) -> subprocess.CompletedProcess:
+    env_pairs = [
+        f"LAUNDRY_URL={url}",
+        "OPENBLAS_NUM_THREADS=1",
+        f"PATH={actor_python.parent}:/usr/bin:/bin",
+    ]
+    if actor_user:
+        cmd = [
+            "sudo", "-u", actor_user, "-H", "env", "-i", "-C", str(workspace),
+            f"HOME=/home/{actor_user}", f"USER={actor_user}", *env_pairs,
+            str(actor_python), "-m", module,
+        ]
+        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    env = dict(os.environ, LAUNDRY_URL=url, OPENBLAS_NUM_THREADS="1")
+    return subprocess.run(
+        [str(actor_python), "-m", module],
+        cwd=str(workspace), env=env, capture_output=True, text=True, timeout=timeout,
+    )
+
+
+def run_garment_group(garment: str, kind: str, tasks: list[dict], *,
+                      module: str, budget: int, out_dir: Path,
+                      actor_python: Path, workspace: Path,
+                      actor_user: str | None = None,
+                      sim_launcher: list[str] | None = None) -> list[dict]:
+    """Run all episodes for one (garment, kind) group against one Isaac process."""
+    out_dir.mkdir(parents=True, exist_ok=True)
+    results: list[dict] = []
+    with (out_dir / "episode.jsonl").open("x") as log, (out_dir / "sim.log").open("x") as sim_log:
+        session = Session(
+            garment, kind, tasks[0]["seed"], budget, log,
+            episodes=len(tasks), frames=out_dir / "frames",
+            tasks=tasks, max_attempts_per_start=1,
+        )
+        with server_for(session, 0) as server:
+            url = f"http://127.0.0.1:{server.server_port}"
+            env = dict(os.environ, LAUNDRY_SIM_URL=server.simulator_url)
+            sim_cmd = sim_launcher or ["bash", "scripts/run-agent-sim.sh"]
+            sim = subprocess.Popen(sim_cmd, env=env, stdout=sim_log, stderr=subprocess.STDOUT)
+
+            def watch_sim():
+                rc = sim.wait()
+                with session.changed:
+                    session.finish("simulator_exited" if rc == 0 else f"simulator_exited_{rc}")
+
+            listener = Thread(target=server.serve_forever)
+            watcher = Thread(target=watch_sim)
+            listener.start()
+            watcher.start()
+            robot = Robot(url)
+            try:
+                for idx, task in enumerate(tasks):
+                    t0 = time.time()
+                    if idx > 0:
+                        obs = robot.reset()
+                    else:
+                        obs = robot.observe()
+                    if obs.get("done"):
+                        results.append({
+                            "garment": garment, "kind": kind, "seed": task["seed"],
+                            "pose": task.get("pose"), "episode_in_group": idx,
+                            "returncode": -1, "done": True,
+                            "reason": obs.get("reason"), "error": f"start/reset failed: {obs.get('reason')}",
+                            "steps": obs.get("targets_issued", 0),
+                            "elapsed_s": round(time.time() - t0, 1),
+                            "stdout": "", "stderr": "",
+                        })
+                        if obs.get("episodes_left", 0) == 0:
+                            break
+                        continue
+                    try:
+                        proc = _run_module_cmd(actor_python, workspace, module, url, actor_user)
+                        rc, stdout, stderr, err = proc.returncode, proc.stdout[-2000:], proc.stderr[-2000:], None
+                    except subprocess.TimeoutExpired as exc:
+                        rc, stdout, stderr, err = -1, "", "", f"module timed out after {exc.timeout}s"
+                    after = robot.observe()
+                    done = bool(after.get("done"))
+                    reason = after.get("reason") if done else "not_folded"
+                    steps = after.get("targets_issued") if done else after.get("step")
+                    rec = {
+                        "garment": garment, "kind": kind, "seed": task["seed"],
+                        "pose": task.get("pose"), "episode_in_group": idx,
+                        "returncode": rc, "done": done, "reason": reason,
+                        "steps": steps, "elapsed_s": round(time.time() - t0, 1),
+                        "stdout": stdout, "stderr": stderr,
+                    }
+                    if err:
+                        rec["error"] = err
+                    results.append(rec)
+                    print(
+                        f"  [{garment} seed={task['seed']}] reason={reason} steps={steps} "
+                        f"rc={rc} ({rec['elapsed_s']}s)",
+                        flush=True,
+                    )
+                with session.changed:
+                    session.finish("suite_group_complete")
+            finally:
+                if sim.poll() is None:
+                    sim.terminate()
+                    try:
+                        sim.wait(timeout=30)
+                    except subprocess.TimeoutExpired:
+                        sim.kill()
+                watcher.join(timeout=10)
+                server.shutdown()
+                listener.join(timeout=10)
+    return results
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--suite", type=Path, required=True, help="JSON suite manifest")
+    parser.add_argument("--module", required=True, help="Python module to run zero-shot (e.g. work.fold)")
+    parser.add_argument("--workspace", type=Path, required=True, help="Prepared actor workspace containing work/")
+    parser.add_argument("--actor-python", type=Path, required=True, help="Python interpreter for actor module")
+    parser.add_argument("--actor-user", default=None, help="Optional Unix user (e.g. laundryactor) for isolation")
+    parser.add_argument("--budget", type=int, default=600)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+
+    suite_name, tasks = load_suite(args.suite)
+    groups = group_tasks_by_garment(tasks)
+    args.output.mkdir(parents=True, exist_ok=True)
+    all_episodes: list[dict] = []
+
+    print(f"Running zero-shot suite '{suite_name}' ({len(tasks)} episodes across {len(groups)} garments) with {args.module}",
+          flush=True)
+    for g_idx, ((garment, kind), group_tasks) in enumerate(groups):
+        print(f"Group {g_idx + 1}/{len(groups)}: {garment} ({kind}), {len(group_tasks)} episodes", flush=True)
+        group_dir = args.output / f"{g_idx:02d}-{garment}"
+        group_results = run_garment_group(
+            garment, kind, group_tasks,
+            module=args.module, budget=args.budget, out_dir=group_dir,
+            actor_python=args.actor_python, workspace=args.workspace,
+            actor_user=args.actor_user,
+        )
+        all_episodes.extend(group_results)
+        # Checkpoint summary after every garment group.
+        summary = summarize_suite(all_episodes, args.module, suite_name)
+        (args.output / "suite-summary.json").write_text(json.dumps(summary, indent=2))
+        (args.output / "dev-report.md").write_text(render_dev_report(summary))
+
+    summary = summarize_suite(all_episodes, args.module, suite_name)
+    (args.output / "suite-summary.json").write_text(json.dumps(summary, indent=2))
+    (args.output / "dev-report.md").write_text(render_dev_report(summary))
+    print(f"Suite '{suite_name}' complete: {summary['folded']}/{summary['total']} folded "
+          f"({summary['rate'] * 100:.1f}%)", flush=True)
+
+
+if __name__ == "__main__":
+    main()

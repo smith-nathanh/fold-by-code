@@ -247,6 +247,49 @@ class BridgeTest(unittest.TestCase):
             worker.join(4)
         self.assertEqual(seen_poses, [0.0, 0.0, 0.1, 0.2, 0.0])
 
+    def test_task_manifest_switches_garment_and_seed_privately(self):
+        tasks = [
+            {"garment": "Pant_Short_Seen_0", "kind": "pant_short", "seed": 100, "reseed_garment_rng": True},
+            {"garment": "Pant_Long_Seen_0", "kind": "pant_long", "seed": 101, "reseed_garment_rng": True},
+        ]
+        session = Session("ignored", "pant_short", 0, 5, io.StringIO(), timeout=3,
+                          episodes=3, tasks=tasks, max_attempts_per_start=2)
+        seen_tasks = []
+
+        def simulate():
+            while True:
+                task = session.handle("/next_task", {})
+                if task.get("shutdown"):
+                    return
+                seen_tasks.append((task["garment_name"], task["garment_type"],
+                                   task["seed"], task.get("reseed_garment_rng")))
+                session.handle("/reset", {})
+                while not session.handle("/infer", observation()).get("stop"):
+                    pass
+
+        worker = Thread(target=simulate)
+        worker.start()
+        try:
+            obs0 = session.handle("/actor/observe", {})
+            self.assertNotIn("garment_name", obs0)
+            self.assertNotIn("garment_type", obs0)
+            spec = session.handle("/actor/spec", {})
+            self.assertEqual((spec["starts"], spec["varied_starts"]), (2, True))
+            self.assertNotIn("garment_name", spec)
+            obs1 = session.handle("/actor/reset", {"same_start": True})
+            self.assertEqual((obs1["start_index"], obs1["start_attempt"]), (0, 1))
+            obs2 = session.handle("/actor/reset", {})
+            self.assertEqual((obs2["start_index"], obs2["start_attempt"]), (1, 0))
+            with session.changed:
+                session.finish("test_done")
+        finally:
+            worker.join(4)
+        self.assertEqual(seen_tasks, [
+            ("Pant_Short_Seen_0", "pant_short", 100, True),
+            ("Pant_Short_Seen_0", "pant_short", 100, True),
+            ("Pant_Long_Seen_0", "pant_long", 101, True),
+        ])
+
     def test_overhead_frames_are_saved_for_replay(self):
         with TemporaryDirectory() as tmp:
             session = Session("shirt", "top_long", 7, 7, io.StringIO(), timeout=3,

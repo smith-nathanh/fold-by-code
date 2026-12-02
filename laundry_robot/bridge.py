@@ -23,26 +23,35 @@ MAX_JOINT_READING = 4.0
 
 
 class Session:
-    """One garment and seed, attempted over one or more episodes and starts."""
+    """One or more garment tasks/starts attempted over one or more episodes."""
 
     def __init__(self, garment, kind, seed, budget, log, timeout=500, episodes=1,
                  frames=None, frame_every=5, poses=None,
-                 choose_pose=False, max_attempts_per_start=3):
-        self.task = dict(garment_name=garment, garment_type=kind, seed=seed,
-                         ep_idx=0, stop_on_success=True)
-        # Garment start pose(s), [x, y, z, roll, pitch, yaw], or None to let the
-        # simulator draw the start from the seed.
-        if poses is not None:
-            poses = list(poses)
-            if not poses:
-                raise ValueError("poses must not be empty")
+                 choose_pose=False, max_attempts_per_start=3, tasks=None):
         if max_attempts_per_start <= 0:
             raise ValueError("max_attempts_per_start must be positive")
-        self.poses = poses
-        self.varied_starts = bool(poses and len(poses) > 1)
+        if tasks is not None:
+            tasks = [dict(t) for t in tasks]
+            if not tasks:
+                raise ValueError("tasks must not be empty")
+            self.tasks = tasks
+            self.poses = None
+        else:
+            if poses is not None:
+                poses = list(poses)
+                if not poses:
+                    raise ValueError("poses must not be empty")
+                self.tasks = [
+                    {"garment": garment, "kind": kind, "seed": seed, "pose": pose}
+                    for pose in poses
+                ]
+            else:
+                self.tasks = [{"garment": garment, "kind": kind, "seed": seed}]
+            self.poses = poses
+        self.varied_starts = len(self.tasks) > 1
         self.max_attempts_per_start = max_attempts_per_start
-        if poses is not None:
-            self.task["initial_pose"] = poses[0]
+        self.task = dict(ep_idx=0, stop_on_success=True)
+        self._apply_task(0)
         # For diagnosis only: let the actor name the next episode's garment pose.
         self.choose_pose = choose_pose
         self.next_pose = None
@@ -72,8 +81,22 @@ class Session:
         self.ended = None  # why the whole session stopped
         self.start = monotonic()
 
+    def _apply_task(self, index):
+        spec = self.tasks[index]
+        self.task["garment_name"] = spec["garment"]
+        self.task["garment_type"] = spec["kind"]
+        self.task["seed"] = int(spec.get("seed", 0))
+        if spec.get("pose") is not None:
+            self.task["initial_pose"] = list(spec["pose"])
+        else:
+            self.task.pop("initial_pose", None)
+        if spec.get("reseed_garment_rng"):
+            self.task["reseed_garment_rng"] = True
+        else:
+            self.task.pop("reseed_garment_rng", None)
+
     def _starts_total(self):
-        return len(self.poses) if self.poses else 1
+        return len(self.tasks)
 
     def _can_retry_same_start(self):
         if not self.varied_starts:
@@ -83,7 +106,7 @@ class Session:
         return (self.start_attempt + 1) < self.max_attempts_per_start
 
     def _next_start_index(self):
-        n = len(self.poses)
+        n = len(self.tasks)
         for offset in range(1, n + 1):
             candidate = (self.start_index + offset) % n
             if candidate not in self.starts_folded:
@@ -218,19 +241,16 @@ class Session:
                     self.last_observation = None
                     self.next_wanted = False
                     self.task["ep_idx"] = self.episode
-                    if self.poses is not None:
-                        if self.varied_starts:
-                            if self.next_same_start:
-                                self.start_attempt += 1
-                            else:
-                                self.start_index = self._next_start_index()
-                                self.start_attempt = 0
-                            self.task["initial_pose"] = self.poses[self.start_index]
-                        else:
+                    if self.varied_starts:
+                        if self.next_same_start:
                             self.start_attempt += 1
-                            self.task["initial_pose"] = self.poses[0]
+                        else:
+                            self.start_index = self._next_start_index()
+                            self.start_attempt = 0
+                        self._apply_task(self.start_index)
                     else:
                         self.start_attempt += 1
+                        self._apply_task(0)
                         if self.choose_pose:
                             self.task["initial_pose"] = self.next_pose
                     self.next_same_start = False
@@ -352,12 +372,16 @@ def server_for(session, port):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--garment", required=True)
+    parser.add_argument("--garment")
     parser.add_argument("--kind", default="top_long")
     parser.add_argument("--seed", type=int, default=0)
+    parser.add_argument("--seeds", type=int, nargs="+", metavar="S",
+                        help="varied per-episode random seeds for --garment (uses LeHome's full pose distribution)")
+    parser.add_argument("--tasks", type=Path,
+                        help="JSON list of task dicts ({garment, kind, seed, pose?}) instead of --garment")
     parser.add_argument("--budget", type=int, default=600, help="actions per episode")
     parser.add_argument("--episodes", type=int, default=1,
-                        help="episodes the actor may run from the same start")
+                        help="episodes the actor may run")
     parser.add_argument("--port", type=int, default=8765)
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--frames", type=Path, help="save the overhead view here every few steps")
@@ -374,19 +398,40 @@ def main():
     args = parser.parse_args()
     if args.budget <= 0 or args.episodes <= 0 or args.max_attempts_per_start <= 0:
         parser.error("--budget, --episodes and --max-attempts-per-start must be positive")
+    if not args.tasks and not args.garment:
+        parser.error("provide either --garment or --tasks")
+    tasks = None
     poses = None
-    if args.pose:
+    if args.tasks:
+        raw_tasks = json.loads(args.tasks.read_text())
+        if not isinstance(raw_tasks, list) or not raw_tasks:
+            parser.error("--tasks must be a non-empty JSON list")
+        tasks = []
+        for entry in raw_tasks:
+            item = {"garment": entry["garment"], "kind": entry["kind"],
+                    "seed": int(entry.get("seed", 0))}
+            if entry.get("pose") is not None:
+                item["pose"] = list(entry["pose"])
+            else:
+                item["reseed_garment_rng"] = True
+            tasks.append(item)
+    elif args.seeds:
+        tasks = [{"garment": args.garment, "kind": args.kind, "seed": s,
+                  "reseed_garment_rng": True} for s in args.seeds]
+    elif args.pose:
         if len(args.pose) % 6 != 0:
             parser.error("--pose takes a multiple of six numbers")
         poses = [args.pose[i:i + 6] for i in range(0, len(args.pose), 6)]
     args.log.parent.mkdir(parents=True, exist_ok=True)
     os.umask(0o077)
     with args.log.open("x") as log:
-        session = Session(args.garment, args.kind, args.seed, args.budget, log,
+        session = Session(args.garment or tasks[0]["garment"],
+                          args.kind if not tasks else tasks[0]["kind"],
+                          args.seed, args.budget, log,
                           episodes=args.episodes, frames=args.frames,
                           frame_every=args.frame_every, timeout=args.timeout,
                           choose_pose=args.choose_pose,
-                          poses=poses,
+                          poses=poses, tasks=tasks,
                           max_attempts_per_start=args.max_attempts_per_start)
         with server_for(session, args.port) as server:
             url_file = args.log.with_suffix(args.log.suffix + ".sim-url")

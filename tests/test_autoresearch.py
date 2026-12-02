@@ -1,0 +1,129 @@
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+from laundry_robot.autoresearch import (
+    TSV_COLUMNS,
+    append_tsv,
+    extract_round_cost,
+    load_train_split,
+    meets_target,
+    pick_next_target,
+    should_keep,
+)
+from laundry_robot.eval_suite import (
+    group_tasks_by_garment,
+    load_suite,
+    render_dev_report,
+    summarize_suite,
+)
+
+
+class EvalSuiteTest(unittest.TestCase):
+    def test_load_and_group_suite(self):
+        with TemporaryDirectory() as tmp:
+            path = Path(tmp, "dev.json")
+            path.write_text(json.dumps({
+                "name": "dev-v1",
+                "tasks": [
+                    {"garment": "Pant_Short_Seen_5", "kind": "pant_short", "seed": 1000},
+                    {"garment": "Pant_Long_Seen_5", "kind": "pant_long", "seed": 1000},
+                    {"garment": "Pant_Short_Seen_5", "kind": "pant_short", "seed": 1001},
+                ],
+            }))
+            name, tasks = load_suite(path)
+        self.assertEqual(name, "dev-v1")
+        self.assertTrue(all(t["reseed_garment_rng"] for t in tasks))
+        groups = group_tasks_by_garment(tasks)
+        self.assertEqual([g[0] for g in groups], [
+            ("Pant_Short_Seen_5", "pant_short"),
+            ("Pant_Long_Seen_5", "pant_long"),
+        ])
+        self.assertEqual([t["seed"] for t in groups[0][1]], [1000, 1001])
+
+    def test_summarize_and_sanitized_dev_report(self):
+        episodes = [
+            {"garment": "Pant_Short_Seen_5", "kind": "pant_short", "seed": 1000,
+             "reason": "success", "steps": 179, "returncode": 0, "stdout": "ok", "stderr": ""},
+            {"garment": "Pant_Short_Seen_5", "kind": "pant_short", "seed": 1001,
+             "reason": "not_folded", "steps": 254, "returncode": 0,
+             "stdout": "lift {'left': 400, 'right': 300}\ncarried {'left': 0, 'right': 1}", "stderr": ""},
+            {"garment": "Top_Long_Unseen_0", "kind": "top_long", "seed": 9001,
+             "reason": "simulator_unstable", "steps": 90, "returncode": 1,
+             "stdout": "", "stderr": "ValueError: no reachable pick"},
+        ]
+        summary = summarize_suite(episodes, "work.fold", "dev")
+        self.assertEqual((summary["folded"], summary["total"], summary["unstable"], summary["errors"]),
+                         (1, 3, 1, 1))
+        self.assertAlmostEqual(summary["by_category"]["pant_short"]["rate"], 0.5)
+        self.assertEqual(summary["by_category"]["pant_short"]["median_steps"], 179.0)
+        report = render_dev_report(summary, failed_lessons="- Round 1 DISCARDED: bad roll")
+        self.assertIn("`pant_short` | 1/2 | 50.0%", report)
+        self.assertIn("`top_long` | 0/1 | 0.0%", report)
+        self.assertIn("ValueError: no reachable pick", report)
+        self.assertIn("Round 1 DISCARDED", report)
+        # Must never leak garment filenames or seeds into the Researcher report.
+        self.assertNotIn("Pant_Short_Seen_5", report)
+        self.assertNotIn("Top_Long_Unseen_0", report)
+        self.assertNotIn("1001", report)
+        self.assertNotIn("9001", report)
+
+
+class AutoresearchLogicTest(unittest.TestCase):
+    def _summary(self, ps, pl, med=200.0, unstable=0):
+        total = 16
+        folded = ps + pl
+        return {
+            "folded": folded, "total": total, "rate": folded / total,
+            "median_steps_folded": med, "unstable": unstable,
+            "by_category": {
+                "pant_short": {"folded": ps, "total": 8, "rate": ps / 8},
+                "pant_long": {"folded": pl, "total": 8, "rate": pl / 8},
+            },
+        }
+
+    def test_should_keep_and_regression_guard(self):
+        champ = self._summary(6, 2, med=220.0)
+        # Strictly more folds, no regression -> KEEP.
+        self.assertTrue(should_keep(self._summary(6, 4), champ)[0])
+        # More total folds, but drops pant_short by 2 (> max_category_drop=1) -> DISCARD.
+        keep, reason = should_keep(self._summary(4, 6), champ, max_category_drop=1)
+        self.assertFalse(keep)
+        self.assertIn("regression in pant_short", reason)
+        # Tied folds, faster median steps, same instability -> KEEP.
+        self.assertTrue(should_keep(self._summary(6, 2, med=180.0), champ)[0])
+        # Tied folds, faster steps, MORE instability -> DISCARD.
+        self.assertFalse(should_keep(self._summary(6, 2, med=180.0, unstable=1), champ)[0])
+        # Fewer folds -> DISCARD.
+        self.assertFalse(should_keep(self._summary(5, 2), champ)[0])
+
+    def test_pick_next_target_and_meets_target(self):
+        train = {
+            "pant_short": ["Pant_Short_Seen_0", "Pant_Short_Seen_1"],
+            "pant_long": ["Pant_Long_Seen_0", "Pant_Long_Seen_1"],
+        }
+        dev = self._summary(6, 2)
+        t1 = pick_next_target(train, dev, round_idx=1, num_seeds=8)
+        t2 = pick_next_target(train, dev, round_idx=2, num_seeds=8)
+        self.assertEqual((t1["kind"], t1["garment"]), ("pant_long", "Pant_Long_Seen_0"))
+        self.assertEqual((t2["kind"], t2["garment"]), ("pant_long", "Pant_Long_Seen_1"))
+        self.assertTrue(set(t1["seeds"]).isdisjoint(t2["seeds"]))
+        self.assertFalse(meets_target(self._summary(8, 4), target_rate=0.75, min_category_rate=0.625))
+        self.assertTrue(meets_target(self._summary(7, 6), target_rate=0.75, min_category_rate=0.625))
+
+    def test_tsv_train_split_and_cost_extraction(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            split = root / "train.json"
+            split.write_text(json.dumps({"garments": {"pant_short": ["Pant_Short_Seen_0"]}}))
+            self.assertEqual(load_train_split(split), {"pant_short": ["Pant_Short_Seen_0"]})
+            (root / "agent-result.json").write_text(json.dumps({"usage": {"total_cost_usd": 3.3}}))
+            (root / "consolidation-result.json").write_text(json.dumps({"usage": {"total_cost_usd": 0.74}}))
+            self.assertAlmostEqual(extract_round_cost(root), 4.04)
+            tsv = root / "results.tsv"
+            append_tsv(tsv, {"round": 0, "decision": "BASELINE", "dev_folded": 4, "dev_total": 32})
+            lines = tsv.read_text().splitlines()
+            self.assertEqual(lines[0].split("\t"), list(TSV_COLUMNS))
+            self.assertEqual(lines[1].split("\t")[0], "0")
+            self.assertEqual(lines[1].split("\t")[-2], "BASELINE")

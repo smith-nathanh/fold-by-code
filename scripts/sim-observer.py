@@ -109,12 +109,25 @@ def launch_with_observer(args):
     start_state = {}
     post = RemotePolicy.post
 
-    def post_with_same_start(policy, endpoint, data):
-        """Give every episode the garment layout the first one had.
+    def _reseed_garment_rng(env, garment_name, seed):
+        """Deterministically seed env.garment_rng for a (garment, seed) pair."""
+        import hashlib
+        digest = hashlib.sha256(f"{garment_name}:{seed}".encode()).hexdigest()[:8]
+        seed_int = int(digest, 16)
+        rng = env.garment_rng
+        if hasattr(rng, "seed"):
+            rng.seed(seed_int)
+        else:
+            env.garment_rng = np.random.default_rng(seed_int)
 
-        LeHome draws each reset's layout from one random stream, so a second
-        episode would otherwise start somewhere else. Rewinding the stream to
-        where it stood before the first reset leaves the first episode untouched.
+    def post_with_same_start(policy, endpoint, data):
+        """Control the garment layout for each episode.
+
+        By default, rewinds LeHome's garment RNG so repeated episodes on the
+        same seed share an identical layout. When the bridge sets
+        ``reseed_garment_rng`` (for varied seeded starts without explicit poses),
+        deterministically reseeds the RNG from (garment_name, seed) so distinct
+        seeds span the full workspace while ``same_start=True`` repeats exactly.
         """
         reply = post(policy, endpoint, data)
         env = getattr(policy, "_env", None)
@@ -122,6 +135,10 @@ def launch_with_observer(args):
             if "rng" not in start_state:
                 start_state["rng"] = env.garment_rng.get_state()
                 place_garment_on_reset(env)
+            if reply.get("initial_pose") is not None:
+                env.garment_rng.set_state(start_state["rng"])
+            elif reply.get("reseed_garment_rng") and reply.get("seed") is not None:
+                _reseed_garment_rng(env, reply.get("garment_name", ""), reply["seed"])
             else:
                 env.garment_rng.set_state(start_state["rng"])
             start_state["pose"] = reply.get("initial_pose")

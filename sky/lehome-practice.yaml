@@ -31,6 +31,7 @@ envs:
   LAUNDRY_KIND: top_long
   # "seed" for the start the seed draws, or six numbers from --start-pose.
   LAUNDRY_POSE: seed
+  LAUNDRY_SEEDS: ""
   LAUNDRY_BUDGET: "1500"
   LAUNDRY_EPISODES: "4"
   LAUNDRY_MAX_ATTEMPTS_PER_START: "3"
@@ -38,6 +39,8 @@ envs:
   LAUNDRY_REASONING_EFFORT: medium
   LAUNDRY_CONSOLIDATE: "1"
   LAUNDRY_EVAL_MODULE: ""
+  LAUNDRY_HAS_DEV_REPORT: "0"
+  LAUNDRY_EVAL_AGENT: "0"
   LAUNDRY_MAX_COST: "8"
 setup: |
   env -u RHO_AGENT_API_KEY LAUNDRY_SIM_ONLY=1 bash scripts/prepare-lehome.sh
@@ -65,6 +68,10 @@ run: |
       tail -45 "$out/sim.log" | sed -E 's@/sim/[A-Za-z0-9_-]+@/sim/REDACTED@g'
       exit 1
     fi
+    exit 0
+  fi
+  if [ "$mode" = eval-suite ]; then
+    env -u RHO_AGENT_API_KEY timeout 120m bash scripts/run-eval-suite.sh
     exit 0
   fi
   out="$HOME/laundry-work/results/lift-$(date -u +%Y%m%dT%H%M%SZ)"

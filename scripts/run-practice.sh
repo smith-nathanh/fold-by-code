@@ -29,6 +29,9 @@ else
   bash scripts/prepare-actor.sh "$actor_dir/workspace"
 fi
 cp scripts/practice-agent.py "$actor_dir/workspace/run_trial.py"
+if [[ ${LAUNDRY_HAS_DEV_REPORT:-0} == 1 && -f dev-report.md ]]; then
+  cp dev-report.md "$actor_dir/workspace/DEV_REPORT.md"
+fi
 # Install the harness from a local source archive of the user's checked commit.
 tar -xf rho-source.tar -C "$actor_dir"
 export UV_PYTHON_INSTALL_DIR="$actor_dir/python" UV_LINK_MODE=copy
@@ -43,14 +46,18 @@ for rule in "-d 169.254.169.254 -j REJECT" "-o lo -p tcp ! --dport 8765 -j REJEC
   sudo iptables -C OUTPUT -m owner --uid-owner laundryactor $rule 2>/dev/null ||
     sudo iptables -I OUTPUT -m owner --uid-owner laundryactor $rule
 done
-# submit-practice.py --start-pose names a garment start other than the seed's.
+# submit-practice.py --start-pose/--starts or --seeds names varied garment starts.
 pose=()
+seeds=()
 starts=same
-if [[ ${LAUNDRY_POSE:-seed} != seed ]]; then
+if [[ -n ${LAUNDRY_SEEDS:-} ]]; then
+  read -r -a seeds <<< "--seeds $LAUNDRY_SEEDS"
+  if (( ${#seeds[@]} > 2 )); then starts=varied; fi
+elif [[ ${LAUNDRY_POSE:-seed} != seed ]]; then
   read -r -a pose <<< "--pose $LAUNDRY_POSE"
   if (( ${#pose[@]} > 7 )); then starts=varied; fi
 fi
-uv run --locked python -m laundry_robot.bridge --garment "${LAUNDRY_GARMENT:-Top_Long_Seen_0}" --kind "${LAUNDRY_KIND:-top_long}" --seed 0 --budget "${LAUNDRY_BUDGET:-1500}" --episodes "${LAUNDRY_EPISODES:-4}" --max-attempts-per-start "${LAUNDRY_MAX_ATTEMPTS_PER_START:-3}" ${pose[@]+"${pose[@]}"} --frames "$out/frames" --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
+uv run --locked python -m laundry_robot.bridge --garment "${LAUNDRY_GARMENT:-Top_Long_Seen_0}" --kind "${LAUNDRY_KIND:-top_long}" --seed 0 --budget "${LAUNDRY_BUDGET:-1500}" --episodes "${LAUNDRY_EPISODES:-4}" --max-attempts-per-start "${LAUNDRY_MAX_ATTEMPTS_PER_START:-3}" ${pose[@]+"${pose[@]}"} ${seeds[@]+"${seeds[@]}"} --frames "$out/frames" --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
 bridge=$!
 sim=""
 cleanup() {
@@ -82,4 +89,4 @@ sim_url=$(cat "$out/episode.jsonl.sim-url")
 sim=$!
 # Use the actor's own uid; no cloud keys in its environment. Only that uid can
 # enter the workspace. The two paths are ones the trial must find unreadable.
-printf '%s\n' "$key" | timeout 165m sudo -u laundryactor -H env -i -C "$actor_dir/workspace" LAUNDRY_MODEL="${LAUNDRY_MODEL:-gpt-6.2-sol}" LAUNDRY_MAX_COST="${LAUNDRY_MAX_COST:-8}" LAUNDRY_STARTS="$starts" LAUNDRY_REASONING_EFFORT="${LAUNDRY_REASONING_EFFORT:-medium}" LAUNDRY_CONSOLIDATE="${LAUNDRY_CONSOLIDATE:-1}" HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/bin:/bin" "$actor_dir/venv/bin/python" run_trial.py "$out" "$root"
+printf '%s\n' "$key" | timeout 165m sudo -u laundryactor -H env -i -C "$actor_dir/workspace" LAUNDRY_MODEL="${LAUNDRY_MODEL:-gpt-6.2-sol}" LAUNDRY_MAX_COST="${LAUNDRY_MAX_COST:-8}" LAUNDRY_STARTS="$starts" LAUNDRY_REASONING_EFFORT="${LAUNDRY_REASONING_EFFORT:-medium}" LAUNDRY_CONSOLIDATE="${LAUNDRY_CONSOLIDATE:-1}" LAUNDRY_EVAL_AGENT="${LAUNDRY_EVAL_AGENT:-0}" HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/bin:/bin" "$actor_dir/venv/bin/python" run_trial.py "$out" "$root"

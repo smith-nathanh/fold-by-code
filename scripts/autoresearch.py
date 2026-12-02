@@ -1,0 +1,241 @@
+#!/usr/bin/env python3
+"""Karpathy-style multi-round autoresearch loop for evolving work/ across garments.
+
+Each round:
+  1. Prepares a sanitized dev-report.md from the current champion's Dev score
+     and any recent discarded-round lessons.
+  2. Selects the weakest Dev garment category from splits/train.json with fresh
+     random practice seeds spanning the full table workspace.
+  3. Runs a Researcher session (e.g. claude-fable-5-2) inheriting champion work/.
+  4. Runs the $0-LLM zero-shot Dev verifier (--eval-suite) on candidate work/.
+  5. Applies KEEP/DISCARD with a per-category regression guard and logs results.tsv.
+"""
+from __future__ import annotations
+
+import argparse
+from datetime import datetime, timezone
+import json
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+REPO = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(REPO))
+
+from laundry_robot.autoresearch import (
+    append_tsv,
+    extract_round_cost,
+    format_cat_cell,
+    load_train_split,
+    meets_target,
+    pick_next_target,
+    should_keep,
+)
+from laundry_robot.eval_suite import render_dev_report
+
+
+def _run_submit(sky_python: Path, args: list[str], dry_run: bool) -> Path | None:
+    cmd = [str(sky_python), str(REPO / "scripts/submit-practice.py"), *args]
+    print("+", " ".join(cmd), flush=True)
+    if dry_run:
+        return None
+    before = set((REPO / "results").glob("laundry-practice-*"))
+    subprocess.run(cmd, cwd=str(REPO), check=True)
+    after = sorted(set((REPO / "results").glob("laundry-practice-*")) - before)
+    if not after:
+        raise RuntimeError("submit-practice.py finished without creating a results directory")
+    return after[-1]
+
+
+def _latest_subdir(parent: Path, prefix: str) -> Path:
+    matches = sorted(parent.glob(f"{prefix}*"))
+    if not matches:
+        raise RuntimeError(f"no {prefix}* directory found under {parent}")
+    return matches[-1]
+
+
+def _copy_work(src: Path, dest: Path) -> None:
+    if dest.exists():
+        shutil.rmtree(dest)
+    shutil.copytree(src, dest)
+
+
+def _record_row(tsv: Path, round_num: int, model: str, target_cat: str, target_garment: str,
+                summary: dict, cost: float, decision: str, reason: str) -> None:
+    append_tsv(tsv, {
+        "round": round_num,
+        "timestamp": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "model": model,
+        "target_category": target_cat,
+        "target_garment": target_garment,
+        "dev_folded": summary["folded"],
+        "dev_total": summary["total"],
+        "dev_rate": f"{summary['rate']:.4f}",
+        "pant_short": format_cat_cell(summary, "pant_short"),
+        "pant_long": format_cat_cell(summary, "pant_long"),
+        "top_short": format_cat_cell(summary, "top_short"),
+        "top_long": format_cat_cell(summary, "top_long"),
+        "median_steps": summary.get("median_steps_folded") or "",
+        "unstable": summary.get("unstable", 0),
+        "cost_usd": f"{cost:.2f}",
+        "decision": decision,
+        "reason": reason,
+    })
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--run-dir", type=Path, required=True,
+                        help="directory holding champion/, results.tsv, and state")
+    parser.add_argument("--initial-work", type=Path, required=True,
+                        help="starting work/ repository (used if champion/ does not yet exist)")
+    parser.add_argument("--train-split", type=Path, required=True, help="path to splits/train.json")
+    parser.add_argument("--dev-split", type=Path, required=True, help="path to splits/dev.json")
+    parser.add_argument("--eval-module", default="work.fold")
+    parser.add_argument("--model", default="claude-fable-5-2",
+                        choices=["gpt-6.2-sol", "gpt-6.2-astra", "claude-fable-5-2"])
+    parser.add_argument("--reasoning-effort", default="medium", choices=["low", "medium", "high"])
+    parser.add_argument("--budget", type=int, default=600)
+    parser.add_argument("--episodes", type=int, default=16)
+    parser.add_argument("--max-attempts-per-start", type=int, default=3)
+    parser.add_argument("--seeds-per-round", type=int, default=8)
+    parser.add_argument("--max-cost-per-round", type=float, default=12.0)
+    parser.add_argument("--max-total-cost", type=float, default=60.0)
+    parser.add_argument("--max-rounds", type=int, default=12)
+    parser.add_argument("--target-rate", type=float, default=0.80)
+    parser.add_argument("--min-category-rate", type=float, default=0.625)
+    parser.add_argument("--plateau-rounds", type=int, default=3)
+    parser.add_argument("--max-category-drop", type=int, default=1)
+    parser.add_argument("--sky-python", type=Path,
+                        default=Path.home() / ".local/share/uv/tools/skypilot/bin/python")
+    parser.add_argument("--dry-run", action="store_true",
+                        help="print planned commands without launching SkyPilot jobs")
+    args = parser.parse_args()
+
+    run_dir = args.run_dir.resolve()
+    run_dir.mkdir(parents=True, exist_ok=True)
+    champion_dir = run_dir / "champion"
+    champion_summary_path = run_dir / "champion-summary.json"
+    tsv_path = run_dir / "results.tsv"
+    lessons_path = run_dir / "failed-lessons.md"
+    state_path = run_dir / "state.json"
+
+    train_garments = load_train_split(args.train_split)
+    state = json.loads(state_path.read_text()) if state_path.is_file() else {
+        "completed_rounds": 0, "total_cost_usd": 0.0, "plateau": 0,
+    }
+
+    if not champion_dir.exists():
+        if not args.initial_work.is_dir():
+            parser.error(f"--initial-work is not a directory: {args.initial_work}")
+        _copy_work(args.initial_work, champion_dir)
+
+    # Round 0: score the starting champion on the zero-shot Dev suite.
+    if not champion_summary_path.is_file():
+        print("=== Round 0: Zero-shot Dev baseline ===", flush=True)
+        res_dir = _run_submit(args.sky_python, [
+            "--prior-work", str(champion_dir),
+            "--eval-suite", str(args.dev_split),
+            "--eval-module", args.eval_module,
+            "--budget", str(args.budget),
+        ], args.dry_run)
+        if args.dry_run:
+            print("[dry-run] Stopping after printing Round 0 command.")
+            return
+        suite_dir = _latest_subdir(res_dir, "suite-")
+        champion_summary = json.loads((suite_dir / "suite-summary.json").read_text())
+        champion_summary_path.write_text(json.dumps(champion_summary, indent=2))
+        _record_row(tsv_path, 0, "baseline", "-", "-", champion_summary, 0.0, "BASELINE", "initial champion")
+    else:
+        champion_summary = json.loads(champion_summary_path.read_text())
+
+    for round_idx in range(state["completed_rounds"] + 1, args.max_rounds + 1):
+        if meets_target(champion_summary, args.target_rate, args.min_category_rate):
+            print(f"Stopping: target reached ({champion_summary['rate']*100:.1f}% overall).", flush=True)
+            break
+        if state["plateau"] >= args.plateau_rounds:
+            print(f"Stopping: {state['plateau']} consecutive rounds without improvement.", flush=True)
+            break
+        if state["total_cost_usd"] >= args.max_total_cost:
+            print(f"Stopping: total spend ${state['total_cost_usd']:.2f} >= ${args.max_total_cost:.2f}.", flush=True)
+            break
+
+        target = pick_next_target(train_garments, champion_summary, round_idx, args.seeds_per_round)
+        lessons = lessons_path.read_text() if lessons_path.is_file() else ""
+        dev_report_path = run_dir / f"round-{round_idx:02d}-dev-report.md"
+        dev_report_path.write_text(render_dev_report(champion_summary, lessons))
+
+        print(
+            f"\n=== Round {round_idx}: Researcher ({args.model}) on {target['garment']} ({target['kind']}) "
+            f"seeds={target['seeds'][0]}..{target['seeds'][-1]} ===",
+            flush=True,
+        )
+        remaining_cap = max(1.0, min(args.max_cost_per_round, args.max_total_cost - state["total_cost_usd"]))
+        practice_res = _run_submit(args.sky_python, [
+            "--garment", target["garment"],
+            "--kind", target["kind"],
+            "--seeds", *[str(s) for s in target["seeds"]],
+            "--episodes", str(args.episodes),
+            "--max-attempts-per-start", str(args.max_attempts_per_start),
+            "--budget", str(args.budget),
+            "--prior-work", str(champion_dir),
+            "--dev-report", str(dev_report_path),
+            "--model", args.model,
+            "--reasoning-effort", args.reasoning_effort,
+            "--max-cost", f"{remaining_cap:.2f}",
+        ], args.dry_run)
+        if args.dry_run:
+            print("[dry-run] Would next run zero-shot Dev verifier and KEEP/DISCARD.")
+            return
+
+        practice_dir = _latest_subdir(practice_res, "practice-")
+        candidate_work = practice_dir / "work"
+        round_cost = extract_round_cost(practice_dir)
+        state["total_cost_usd"] = round(state["total_cost_usd"] + round_cost, 4)
+
+        print(f"=== Round {round_idx}: Zero-shot Dev verifier ($0 LLM) ===", flush=True)
+        eval_res = _run_submit(args.sky_python, [
+            "--prior-work", str(candidate_work),
+            "--eval-suite", str(args.dev_split),
+            "--eval-module", args.eval_module,
+            "--budget", str(args.budget),
+        ], dry_run=False)
+        suite_dir = _latest_subdir(eval_res, "suite-")
+        candidate_summary = json.loads((suite_dir / "suite-summary.json").read_text())
+
+        keep, reason = should_keep(candidate_summary, champion_summary, args.max_category_drop)
+        decision = "KEEP" if keep else "DISCARD"
+        if keep:
+            _copy_work(candidate_work, champion_dir)
+            champion_summary = candidate_summary
+            champion_summary_path.write_text(json.dumps(champion_summary, indent=2))
+            state["plateau"] = 0
+        else:
+            state["plateau"] += 1
+            actor_summary = ""
+            agent_file = practice_dir / "agent-result.json"
+            if agent_file.is_file():
+                actor_summary = (json.loads(agent_file.read_text()).get("text") or "").strip().splitlines()[0][:240]
+            with lessons_path.open("a", encoding="utf-8") as fh:
+                fh.write(
+                    f"- **Round {round_idx} DISCARDED** (`{target['kind']}`, {reason}; "
+                    f"dev {candidate_summary['folded']}/{candidate_summary['total']}): {actor_summary}\n"
+                )
+
+        state["completed_rounds"] = round_idx
+        state_path.write_text(json.dumps(state, indent=2))
+        _record_row(
+            tsv_path, round_idx, args.model, target["kind"], target["garment"],
+            candidate_summary, round_cost, decision, reason,
+        )
+        print(
+            f"Round {round_idx} -> {decision} ({reason}) | "
+            f"dev={candidate_summary['folded']}/{candidate_summary['total']} | "
+            f"round_cost=${round_cost:.2f} | total_cost=${state['total_cost_usd']:.2f}",
+            flush=True,
+        )
+
+
+if __name__ == "__main__":
+    main()
