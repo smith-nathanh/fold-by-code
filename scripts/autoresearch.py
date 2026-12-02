@@ -142,7 +142,7 @@ def main():
         "completed_rounds": 0, "total_cost_usd": 0.0, "plateau": 0,
     }
 
-    if not champion_dir.exists() and args.initial_work is not None:
+    if not champion_dir.exists() and not champion_summary_path.is_file() and args.initial_work is not None:
         if not args.initial_work.is_dir():
             parser.error(f"--initial-work is not a directory: {args.initial_work}")
         _copy_work(args.initial_work, champion_dir)
@@ -191,67 +191,84 @@ def main():
             print(f"Stopping: total spend ${state['total_cost_usd']:.2f} >= ${args.max_total_cost:.2f}.", flush=True)
             break
 
-        lessons = lessons_path.read_text() if lessons_path.is_file() else ""
-        dev_report_path = run_dir / f"round-{round_idx:02d}-dev-report.md"
-        dev_report_path.write_text(render_dev_report(champion_summary, lessons))
-
-        remaining_cap = max(1.0, min(args.max_cost_per_round, args.max_total_cost - state["total_cost_usd"]))
-        if args.mode == "agent-driven":
-            seed_base = 100 + ((round_idx - 1) * 200) % 600
-            target = {"kind": "all", "garment": "train_pool"}
-            print(
-                f"\n=== Round {round_idx}: Agent-driven multi-garment practice ({args.model}, "
-                f"cap=${remaining_cap:.2f}, seed_base={seed_base}) ===",
-                flush=True,
-            )
-            submit_args = [
-                "--train-split", str(args.train_split),
-                "--seed-base", str(seed_base),
-                "--episodes", str(args.episodes),
-                "--max-attempts-per-start", str(args.max_attempts_per_start),
-                "--budget", str(args.budget),
-                "--dev-report", str(dev_report_path),
-                "--model", args.model,
-                "--reasoning-effort", args.reasoning_effort,
-                "--max-cost", f"{remaining_cap:.2f}",
-            ]
-            if champion_dir.exists():
-                submit_args += ["--prior-work", str(champion_dir)]
+        pending = state.get("pending_eval")
+        if pending and pending.get("round") == round_idx and Path(pending["practice_dir"]).is_dir():
+            practice_dir = Path(pending["practice_dir"])
+            candidate_work = practice_dir / "work"
+            round_cost = float(pending.get("round_cost", 0.0))
+            target = pending.get("target") or {"kind": "all", "garment": "train_pool"}
+            print(f"\n=== Round {round_idx}: Resuming Dev verifier for {practice_dir} ===", flush=True)
         else:
-            last_discarded = state.get("last_discarded_category")
-            skip = {last_discarded} if last_discarded else None
-            target = pick_next_target(
-                train_garments, champion_summary, round_idx, args.seeds_per_round,
-                skip_categories=skip,
-            )
-            print(
-                f"\n=== Round {round_idx}: Practice ({args.model}) on {target['garment']} ({target['kind']}) "
-                f"seeds={target['seeds'][0]}..{target['seeds'][-1]} ===",
-                flush=True,
-            )
-            submit_args = [
-                "--garment", target["garment"],
-                "--kind", target["kind"],
-                "--seeds", *[str(s) for s in target["seeds"]],
-                "--episodes", str(args.episodes),
-                "--max-attempts-per-start", str(args.max_attempts_per_start),
-                "--budget", str(args.budget),
-                "--dev-report", str(dev_report_path),
-                "--model", args.model,
-                "--reasoning-effort", args.reasoning_effort,
-                "--max-cost", f"{remaining_cap:.2f}",
-            ]
-            if champion_dir.exists():
-                submit_args += ["--prior-work", str(champion_dir)]
-        practice_res = _run_submit(args.sky_python, submit_args, args.dry_run)
-        if args.dry_run:
-            print("[dry-run] Would next run zero-shot Dev verifier and KEEP/DISCARD.")
-            return
+            lessons = lessons_path.read_text() if lessons_path.is_file() else ""
+            dev_report_path = run_dir / f"round-{round_idx:02d}-dev-report.md"
+            dev_report_path.write_text(render_dev_report(champion_summary, lessons))
 
-        practice_dir = _latest_subdir(practice_res, "practice-")
-        candidate_work = practice_dir / "work"
-        round_cost = extract_round_cost(practice_dir)
-        state["total_cost_usd"] = round(state["total_cost_usd"] + round_cost, 4)
+            remaining_cap = max(1.0, min(args.max_cost_per_round, args.max_total_cost - state["total_cost_usd"]))
+            if args.mode == "agent-driven":
+                seed_base = 100 + ((round_idx - 1) * 100) % 800
+                target = {"kind": "all", "garment": "train_pool"}
+                print(
+                    f"\n=== Round {round_idx}: Agent-driven multi-garment practice ({args.model}, "
+                    f"cap=${remaining_cap:.2f}, seed_base={seed_base}) ===",
+                    flush=True,
+                )
+                submit_args = [
+                    "--train-split", str(args.train_split),
+                    "--seed-base", str(seed_base),
+                    "--episodes", str(args.episodes),
+                    "--max-attempts-per-start", str(args.max_attempts_per_start),
+                    "--budget", str(args.budget),
+                    "--dev-report", str(dev_report_path),
+                    "--model", args.model,
+                    "--reasoning-effort", args.reasoning_effort,
+                    "--max-cost", f"{remaining_cap:.2f}",
+                ]
+                if champion_dir.exists():
+                    submit_args += ["--prior-work", str(champion_dir)]
+            else:
+                last_discarded = state.get("last_discarded_category")
+                skip = {last_discarded} if last_discarded else None
+                target = pick_next_target(
+                    train_garments, champion_summary, round_idx, args.seeds_per_round,
+                    skip_categories=skip,
+                )
+                print(
+                    f"\n=== Round {round_idx}: Practice ({args.model}) on {target['garment']} ({target['kind']}) "
+                    f"seeds={target['seeds'][0]}..{target['seeds'][-1]} ===",
+                    flush=True,
+                )
+                submit_args = [
+                    "--garment", target["garment"],
+                    "--kind", target["kind"],
+                    "--seeds", *[str(s) for s in target["seeds"]],
+                    "--episodes", str(args.episodes),
+                    "--max-attempts-per-start", str(args.max_attempts_per_start),
+                    "--budget", str(args.budget),
+                    "--dev-report", str(dev_report_path),
+                    "--model", args.model,
+                    "--reasoning-effort", args.reasoning_effort,
+                    "--max-cost", f"{remaining_cap:.2f}",
+                ]
+                if champion_dir.exists():
+                    submit_args += ["--prior-work", str(champion_dir)]
+            practice_res = _run_submit(args.sky_python, submit_args, args.dry_run)
+            if args.dry_run:
+                print("[dry-run] Would next run zero-shot Dev verifier and KEEP/DISCARD.")
+                return
+
+            practice_dir = _latest_subdir(practice_res, "practice-")
+            candidate_work = practice_dir / "work"
+            round_cost = extract_round_cost(practice_dir)
+            state["total_cost_usd"] = round(state["total_cost_usd"] + round_cost, 4)
+            # Persist spend and pending candidate before launching Dev eval so an
+            # interrupted Dev eval never loses spend accounting or re-runs practice.
+            state["pending_eval"] = {
+                "round": round_idx,
+                "practice_dir": str(practice_dir),
+                "round_cost": round_cost,
+                "target": {"kind": target["kind"], "garment": target["garment"]},
+            }
+            state_path.write_text(json.dumps(state, indent=2))
 
         print(f"=== Round {round_idx}: Zero-shot Dev verifier ($0 LLM) ===", flush=True)
         eval_res = _run_submit(args.sky_python, [
@@ -274,16 +291,19 @@ def main():
         else:
             state["plateau"] += 1
             state["last_discarded_category"] = target["kind"] if args.mode == "single-category" else None
-            actor_summary = ""
+            actor_summary = "(no summary)"
             agent_file = practice_dir / "agent-result.json"
             if agent_file.is_file():
-                actor_summary = (json.loads(agent_file.read_text()).get("text") or "").strip().splitlines()[0][:240]
+                summary_lines = (json.loads(agent_file.read_text()).get("text") or "").strip().splitlines()
+                if summary_lines:
+                    actor_summary = summary_lines[0][:240]
             with lessons_path.open("a", encoding="utf-8") as fh:
                 fh.write(
                     f"- **Round {round_idx} DISCARDED** (`{target['kind']}`, {reason}; "
                     f"dev {candidate_summary['folded']}/{candidate_summary['total']}): {actor_summary}\n"
                 )
 
+        state["pending_eval"] = None
         state["completed_rounds"] = round_idx
         state_path.write_text(json.dumps(state, indent=2))
         _record_row(

@@ -353,6 +353,90 @@ class BridgeTest(unittest.TestCase):
             ("Top_Long_Seen_0", "top_long", 103, True),
         ])
 
+    def test_sim_crash_mid_reset_surfaces_simulator_exited_not_reset(self):
+        session = Session("Pant_Short_Seen_0", "pant_short", 0, 5, io.StringIO(), timeout=3,
+                          episodes=3, tasks=[
+                              {"garment": "Pant_Short_Seen_0", "kind": "pant_short", "seed": 1},
+                              {"garment": "Pant_Long_Seen_0", "kind": "pant_long", "seed": 2},
+                          ])
+
+        def simulate():
+            session.handle("/next_task", {})
+            session.handle("/reset", {})
+            while not session.handle("/infer", observation()).get("stop"):
+                pass
+            # Crash during transition before next episode starts.
+            session.handle("/sim_exited", {"reason": "simulator_exited_134"})
+
+        worker = Thread(target=simulate)
+        worker.start()
+        try:
+            obs0 = session.handle("/actor/observe", {})
+            self.assertFalse(obs0.get("done"))
+            res = session.handle("/actor/reset", {})
+            self.assertTrue(res["done"])
+            self.assertEqual(res["reason"], "simulator_exited_134")
+            self.assertEqual(res["episodes_left"], 0)
+        finally:
+            worker.join(4)
+
+    def test_reset_returns_immediately_when_next_episode_unstable_on_step_zero(self):
+        session = Session("Pant_Short_Seen_0", "pant_short", 0, 5, io.StringIO(), timeout=2,
+                          episodes=3, tasks=[
+                              {"garment": "Pant_Short_Seen_0", "kind": "pant_short", "seed": 1},
+                              {"garment": "Pant_Long_Seen_0", "kind": "pant_long", "seed": 2},
+                              {"garment": "Top_Short_Seen_0", "kind": "top_short", "seed": 3},
+                          ])
+
+        def simulate():
+            for ep in range(2):
+                task = session.handle("/next_task", {})
+                if task.get("shutdown"):
+                    return
+                session.handle("/reset", {})
+                if ep == 0:
+                    while not session.handle("/infer", observation()).get("stop"):
+                        pass
+                else:
+                    # Step 0 diverges immediately with episodes_left > 0.
+                    bad = observation()
+                    bad["observation.state"] = [9.0] * 12
+                    session.handle("/infer", bad)
+                    session.handle("/next_task", {})
+                    return
+
+        worker = Thread(target=simulate)
+        worker.start()
+        try:
+            session.handle("/actor/observe", {})
+            # Must wake immediately instead of timing out!
+            res = session.handle("/actor/reset", {})
+            self.assertTrue(res["done"])
+            self.assertEqual(res["reason"], "simulator_unstable")
+            self.assertEqual(res["episode"], 1)
+            self.assertEqual(res["episodes_left"], 1)
+            with session.changed:
+                session.finish("test_done")
+        finally:
+            worker.join(4)
+
+    def test_actor_reset_disabled_and_final_episode_retry_flag(self):
+        session = Session("Pant_Short_Seen_0", "pant_short", 0, 5, io.StringIO(), timeout=3,
+                          episodes=1)
+        worker = Thread(target=self.simulated, args=(session, []))
+        worker.start()
+        try:
+            obs = session.handle("/actor/observe", {})
+            self.assertEqual(obs["episodes_left"], 0)
+            self.assertFalse(obs["can_retry_same_start"])
+            session.actor_reset_allowed = False
+            with self.assertRaises(ValueError):
+                session.handle("/actor/reset", {})
+            with session.changed:
+                session.finish("test_done")
+        finally:
+            worker.join(4)
+
     def test_overhead_frames_are_saved_for_replay(self):
         with TemporaryDirectory() as tmp:
             session = Session("shirt", "top_long", 7, 7, io.StringIO(), timeout=3,

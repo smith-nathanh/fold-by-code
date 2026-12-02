@@ -85,6 +85,7 @@ class Session:
         self.timeout = timeout
         self.changed = Condition()
         self.started = False
+        self.actor_reset_allowed = True
         self.session = None
         self.frame = None
         self.frame_at = None
@@ -136,6 +137,8 @@ class Session:
         return len(self.tasks)
 
     def _can_retry_same_start(self):
+        if self.ended or self.episode + 1 >= self.episodes:
+            return False
         if not self.varied_starts:
             return True
         if self.episode_ended == "success" or self.start_index in self.starts_folded:
@@ -166,6 +169,11 @@ class Session:
             self.record(event="episode_end", episode=self.episode,
                         start_index=self.start_index, start_attempt=self.start_attempt,
                         reason=reason, targets_issued=self.steps)
+        elif session_over and self.episode_ended == "reset":
+            # Surface simulator crashes/exits that happen mid-reset instead of
+            # masking them behind the transient "reset" marker.
+            self.episode_ended = reason
+            self.last_observation = None
         if self.ended is None and (session_over or self.episode + 1 >= self.episodes):
             self.ended = reason
             self.record(event="end", reason=reason, targets_issued=self.steps,
@@ -176,7 +184,8 @@ class Session:
         self.finish_episode(reason, session_over=True)
 
     def status(self):
-        info = {"done": True, "reason": self.episode_ended, "targets_issued": self.steps,
+        reason = self.ended if (self.ended and self.episode_ended == "reset") else self.episode_ended
+        info = {"done": True, "reason": reason, "targets_issued": self.steps,
                 "episode": self.episode,
                 "episodes_left": 0 if self.ended else self.episodes - self.episode - 1,
                 "start_index": self.start_index, "start_attempt": self.start_attempt,
@@ -208,6 +217,8 @@ class Session:
                     spec["practice_pool"] = {k: len(v) for k, v in self.practice_pool.items()}
                 return spec
             if path == "/actor/reset":
+                if not self.actor_reset_allowed:
+                    raise ValueError("resets are disabled during this evaluation episode")
                 if self.ended or self.episode + 1 >= self.episodes:
                     raise ValueError("no episodes left in this session")
                 same_start = bool(data.get("same_start", False))
@@ -255,7 +266,8 @@ class Session:
                 self.next_wanted = True
                 self.changed.notify_all()
                 if not self.changed.wait_for(
-                        lambda: self.ended or (self.episode == wanted and self.frame), self.timeout):
+                        lambda: self.ended or (self.episode == wanted and (self.frame or self.episode_ended)),
+                        self.timeout):
                     raise TimeoutError("the simulator did not start the next episode")
                 if self.frame is None:
                     return self.status()

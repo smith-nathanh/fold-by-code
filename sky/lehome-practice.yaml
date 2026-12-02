@@ -43,6 +43,7 @@ envs:
   LAUNDRY_PRACTICE_POOL: "0"
   LAUNDRY_SEED_BASE: "100"
   LAUNDRY_EVAL_AGENT: "0"
+  LAUNDRY_EVAL_TIMEOUT: "240m"
   LAUNDRY_MAX_COST: "8"
 setup: |
   env -u RHO_AGENT_API_KEY LAUNDRY_SIM_ONLY=1 bash scripts/prepare-lehome.sh
@@ -73,7 +74,7 @@ run: |
     exit 0
   fi
   if [ "$mode" = eval-suite ]; then
-    env -u RHO_AGENT_API_KEY timeout 120m bash scripts/run-eval-suite.sh
+    env -u RHO_AGENT_API_KEY timeout "${LAUNDRY_EVAL_TIMEOUT:-240m}" bash scripts/run-eval-suite.sh
     exit 0
   fi
   out="$HOME/laundry-work/results/lift-$(date -u +%Y%m%dT%H%M%SZ)"

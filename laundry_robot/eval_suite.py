@@ -174,7 +174,13 @@ def render_dev_report(summary: dict, failed_lessons: str = "") -> str:
 
 
 def _run_module_cmd(actor_python: Path, workspace: Path, module: str, url: str,
-                    actor_user: str | None, timeout: int = 300) -> subprocess.CompletedProcess:
+                    actor_user: str | None, timeout: int = 450) -> tuple[int, str, str, str | None]:
+    """Run ``python -m <module>`` with a timeout that cleanly kills child processes.
+
+    When running under ``sudo -u <actor_user>``, ``timeout -k 10`` runs *inside*
+    the target user so it can signal Python directly (avoiding EPERM from
+    trying to SIGKILL setuid-root ``sudo``).
+    """
     env_pairs = [
         f"LAUNDRY_URL={url}",
         "OPENBLAS_NUM_THREADS=1",
@@ -184,20 +190,29 @@ def _run_module_cmd(actor_python: Path, workspace: Path, module: str, url: str,
         cmd = [
             "sudo", "-u", actor_user, "-H", "env", "-i", "-C", str(workspace),
             f"HOME=/home/{actor_user}", f"USER={actor_user}", *env_pairs,
+            "timeout", "-k", "10", str(timeout),
             str(actor_python), "-m", module,
         ]
-        return subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+        proc = subprocess.run(cmd, capture_output=True, text=True)
+        err = f"module timed out after {timeout}s" if proc.returncode == 124 else None
+        return proc.returncode, proc.stdout[-2000:], proc.stderr[-2000:], err
     env = dict(os.environ, LAUNDRY_URL=url, OPENBLAS_NUM_THREADS="1")
-    return subprocess.run(
-        [str(actor_python), "-m", module],
-        cwd=str(workspace), env=env, capture_output=True, text=True, timeout=timeout,
-    )
+    try:
+        proc = subprocess.run(
+            [str(actor_python), "-m", module],
+            cwd=str(workspace), env=env, capture_output=True, text=True, timeout=timeout,
+        )
+        return proc.returncode, proc.stdout[-2000:], proc.stderr[-2000:], None
+    except subprocess.TimeoutExpired as exc:
+        return -1, "", "", f"module timed out after {exc.timeout}s"
 
 
 def run_task_batch(tasks: list[dict], *,
                    module: str, budget: int, out_dir: Path,
                    actor_python: Path, workspace: Path,
                    actor_user: str | None = None,
+                   port: int = 0,
+                   module_timeout: int = 450,
                    sim_launcher: list[str] | None = None,
                    on_episode=None) -> tuple[list[dict], bool]:
     """Run an ordered batch of (possibly multi-garment) tasks against one Isaac process.
@@ -215,7 +230,7 @@ def run_task_batch(tasks: list[dict], *,
             episodes=len(tasks), frames=out_dir / "frames",
             tasks=tasks, max_attempts_per_start=1,
         )
-        with server_for(session, 0) as server:
+        with server_for(session, port) as server:
             url = f"http://127.0.0.1:{server.server_port}"
             env = dict(os.environ, LAUNDRY_SIM_URL=server.simulator_url)
             sim_cmd = sim_launcher or ["bash", "scripts/run-agent-sim.sh"]
@@ -263,12 +278,21 @@ def run_task_batch(tasks: list[dict], *,
                         if obs.get("episodes_left", 0) == 0:
                             break
                         continue
+                    with session.changed:
+                        session.actor_reset_allowed = False
                     try:
-                        proc = _run_module_cmd(actor_python, workspace, module, url, actor_user)
-                        rc, stdout, stderr, err = proc.returncode, proc.stdout[-2000:], proc.stderr[-2000:], None
-                    except subprocess.TimeoutExpired as exc:
-                        rc, stdout, stderr, err = -1, "", "", f"module timed out after {exc.timeout}s"
-                    after = robot.observe()
+                        rc, stdout, stderr, err = _run_module_cmd(
+                            actor_python, workspace, module, url, actor_user, timeout=module_timeout
+                        )
+                    finally:
+                        with session.changed:
+                            session.actor_reset_allowed = True
+                    try:
+                        after = robot.observe()
+                    except (RuntimeError, TimeoutError) as exc:
+                        sim_exited_early = True
+                        print(f"  [{garment} seed={task['seed']}] post-episode observe failed: {exc}", flush=True)
+                        break
                     done = bool(after.get("done"))
                     reason = after.get("reason") if done else "not_folded"
                     steps = after.get("targets_issued") if done else after.get("step")
@@ -292,9 +316,9 @@ def run_task_batch(tasks: list[dict], *,
                     if str(reason).startswith("simulator_exited"):
                         sim_exited_early = True
                         break
+            finally:
                 with session.changed:
                     session.finish("suite_batch_complete")
-            finally:
                 if sim.poll() is None:
                     sim.terminate()
                     try:
@@ -311,12 +335,15 @@ def run_garment_group(garment: str, kind: str, tasks: list[dict], *,
                       module: str, budget: int, out_dir: Path,
                       actor_python: Path, workspace: Path,
                       actor_user: str | None = None,
+                      port: int = 0,
+                      module_timeout: int = 450,
                       sim_launcher: list[str] | None = None) -> list[dict]:
     """Run all episodes for one (garment, kind) group against one Isaac process."""
     results, _ = run_task_batch(
         tasks, module=module, budget=budget, out_dir=out_dir,
         actor_python=actor_python, workspace=workspace,
-        actor_user=actor_user, sim_launcher=sim_launcher,
+        actor_user=actor_user, port=port, module_timeout=module_timeout,
+        sim_launcher=sim_launcher,
     )
     return results
 
@@ -328,6 +355,10 @@ def main():
     parser.add_argument("--workspace", type=Path, required=True, help="Prepared actor workspace containing work/")
     parser.add_argument("--actor-python", type=Path, required=True, help="Python interpreter for actor module")
     parser.add_argument("--actor-user", default=None, help="Optional Unix user (e.g. laundryactor) for isolation")
+    parser.add_argument("--port", type=int, default=8765,
+                        help="bridge localhost port (must match laundryactor iptables rule, default 8765)")
+    parser.add_argument("--module-timeout", type=int, default=450,
+                        help="per-episode timeout in seconds for the evaluated Python module")
     parser.add_argument("--budget", type=int, default=600)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--restart-per-garment", action="store_true",
@@ -360,7 +391,8 @@ def main():
                 garment, kind, group_tasks,
                 module=args.module, budget=args.budget, out_dir=group_dir,
                 actor_python=args.actor_python, workspace=args.workspace,
-                actor_user=args.actor_user,
+                actor_user=args.actor_user, port=args.port,
+                module_timeout=args.module_timeout,
             )
             all_episodes.extend(group_results)
             checkpoint()
@@ -379,7 +411,8 @@ def main():
                 remaining,
                 module=args.module, budget=args.budget, out_dir=batch_dir,
                 actor_python=args.actor_python, workspace=args.workspace,
-                actor_user=args.actor_user,
+                actor_user=args.actor_user, port=args.port,
+                module_timeout=args.module_timeout,
                 on_episode=lambda rec: (all_episodes.append(rec), checkpoint()),
             )
             cursor += len(batch_results)

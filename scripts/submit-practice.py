@@ -130,7 +130,12 @@ def main():
             shutil.copy(args.dev_report, stage / "dev-report.md")
         if args.train_split:
             shutil.copy(args.train_split, stage / "train-split.json")
+        eval_timeout = "240m"
         if args.eval_suite:
+            raw_suite = json.loads(args.eval_suite.read_text())
+            suite_len = len(raw_suite["tasks"]) if isinstance(raw_suite, dict) else len(raw_suite)
+            if suite_len > 50:
+                eval_timeout = "480m"
             shutil.copy(args.eval_suite, stage / "eval-suite.json")
             mode = "eval-suite"
         elif args.eval_module:
@@ -157,6 +162,7 @@ def main():
                           "LAUNDRY_PRACTICE_POOL": "1" if args.train_split else "0",
                           "LAUNDRY_SEED_BASE": str(args.seed_base),
                           "LAUNDRY_EVAL_AGENT": "1" if args.eval_agent else "0",
+                          "LAUNDRY_EVAL_TIMEOUT": eval_timeout,
                           "LAUNDRY_MAX_COST": repr(args.max_cost)})
         if key:
             task.update_secrets({"RHO_AGENT_API_KEY": key})

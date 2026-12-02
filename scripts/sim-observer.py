@@ -109,6 +109,22 @@ def launch_with_observer(args):
     start_state = {}
     post = RemotePolicy.post
 
+    def _get_rng_state(rng):
+        if hasattr(rng, "get_state"):
+            return ("legacy", rng.get_state())
+        if hasattr(rng, "bit_generator"):
+            return ("generator", rng.bit_generator.state)
+        return None
+
+    def _set_rng_state(rng, saved):
+        if saved is None:
+            return
+        kind, state = saved
+        if kind == "legacy" and hasattr(rng, "set_state"):
+            rng.set_state(state)
+        elif kind == "generator" and hasattr(rng, "bit_generator"):
+            rng.bit_generator.state = state
+
     def _reseed_garment_rng(env, garment_name, seed):
         """Deterministically seed env.garment_rng for a (garment, seed) pair."""
         import hashlib
@@ -122,13 +138,13 @@ def launch_with_observer(args):
 
     def _apply_task_rng(env, task):
         if "rng" not in start_state:
-            start_state["rng"] = env.garment_rng.get_state()
+            start_state["rng"] = _get_rng_state(env.garment_rng)
         if task.get("initial_pose") is not None:
-            env.garment_rng.set_state(start_state["rng"])
+            _set_rng_state(env.garment_rng, start_state["rng"])
         elif task.get("reseed_garment_rng") and task.get("seed") is not None:
             _reseed_garment_rng(env, task.get("garment_name", ""), task["seed"])
         else:
-            env.garment_rng.set_state(start_state["rng"])
+            _set_rng_state(env.garment_rng, start_state["rng"])
 
     def post_with_same_start(policy, endpoint, data):
         """Control the garment layout for each episode.
@@ -144,8 +160,8 @@ def launch_with_observer(args):
         reply = post(policy, endpoint, data)
         env = getattr(policy, "_env", None)
         if endpoint == "/next_task" and env is not None and not reply.get("shutdown"):
-            if not start_state.get("hooked"):
-                start_state["hooked"] = True
+            if start_state.get("hooked_env") is not env:
+                start_state["hooked_env"] = env
                 place_garment_on_reset(env)
             start_state["task"] = dict(reply)
             start_state["pose"] = reply.get("initial_pose")

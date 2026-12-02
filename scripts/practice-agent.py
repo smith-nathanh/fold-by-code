@@ -85,6 +85,7 @@ async def main():
     actor_max_cost = round(MAX_COST_USD - consolidate_reserve, 2)
     deadline = time.time() + MAX_WALL_MINUTES * 60
     actor_wall_seconds = (MAX_WALL_MINUTES - 15) * 60 if will_consolidate else MAX_WALL_MINUTES * 60
+    actor_deadline = time.time() + actor_wall_seconds
     config = AgentConfig(model=model, base_url=base_url,
                          system_prompt="You are controlling a simulated two-arm robot. Work from the terminal and inspect camera images with view_image.",
                          working_dir=str(workspace), access=access,
@@ -106,7 +107,7 @@ async def main():
         session = create_session(config)
         # The caps stop the run without warning, so the actor is told what they are.
         (workspace / "session.json").write_text(json.dumps(dict(
-            deadline_unix=deadline, max_model_calls=MAX_TURNS,
+            deadline_unix=actor_deadline, max_model_calls=MAX_TURNS,
             max_cost_usd=actor_max_cost)))
         carried_files = [p for p in (workspace / "work").iterdir()
                          if p.name not in (".git", ".gitignore")]
