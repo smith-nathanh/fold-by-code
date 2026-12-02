@@ -10,11 +10,23 @@ import sys
 sys.path.insert(0, os.getcwd())
 from scripts import eval as evaluator
 
-launch = evaluator.launch_app_from_args
-
 
 def launch_with_observer(args):
-    app = launch(args)
+    from isaaclab.app import AppLauncher
+    # Upstream launch_app_from_args overwrites args.kit_args, discarding any
+    # CLI --kit_args. Preserve upstream's log settings and force hangDetector
+    # off (our main loop pauses by design while the actor thinks).
+    extra = (getattr(args, "kit_args", "") or "").strip()
+    base = (
+        "--/log/level=error --/log/fileLogLevel=error --/log/outputStreamLevel=error "
+        "--/app/hangDetector/enabled=false"
+    )
+    args.kit_args = f"{base} {extra}".strip() if extra and "--/app/hangDetector/enabled=false" not in extra else base
+    app = AppLauncher(vars(args)).app
+    import carb.settings
+    hd = carb.settings.get_settings().get("/app/hangDetector/enabled")
+    if hd is not False:
+        raise RuntimeError(f"Expected /app/hangDetector/enabled=False, got {hd!r}")
     from scripts.eval_policy.remote_policy import RemotePolicy
     from isaaclab.utils.math import quat_apply, quat_mul
     import numpy as np
