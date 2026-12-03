@@ -8,6 +8,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import uuid
 
 import sky
 from dotenv import dotenv_values
@@ -174,6 +175,7 @@ def main():
             shutil.copy(args.replay_demos, stage / "demo-replay.json")
             mode = "replay"
         (stage / "job-mode").write_text(mode + "\n")
+        run_tag = datetime.now(timezone.utc).strftime("run-%Y%m%dT%H%M%SZ-") + uuid.uuid4().hex[:6]
         task = sky.Task.from_yaml(str(repo / "sky/lehome-practice.yaml"))
         task.workdir = str(stage)
         task.update_envs({"LAUNDRY_GARMENT": args.garment, "LAUNDRY_KIND": args.kind,
@@ -191,6 +193,7 @@ def main():
                           "LAUNDRY_SEED_BASE": str(args.seed_base),
                           "LAUNDRY_EVAL_AGENT": "1" if args.eval_agent else "0",
                           "LAUNDRY_EVAL_TIMEOUT": eval_timeout,
+                          "LAUNDRY_RESULTS_SUBDIR": run_tag,
                           "LAUNDRY_RHO_SPEC": "" if args.rho_repo is not None else RHO_AGENT_SPEC,
                           "LAUNDRY_MAX_COST": repr(args.max_cost)})
         if key:
@@ -204,13 +207,22 @@ def main():
     # Job numbers restart with each new cluster, so the date keeps runs apart.
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%MZ")
     dest = repo / "results" / f"{CLUSTER}-{stamp}-job-{job}"
+    code = None
     try:
         code = sky.tail_logs(CLUSTER, job, follow=True)
         print("Job exit code:", code, flush=True)
     finally:
         dest.mkdir(parents=True, exist_ok=True)
-        subprocess.run(["rsync", "-a", f"{CLUSTER}:laundry-work/results/", f"{dest}/"], check=True)
-        print("Results copied to", dest, flush=True)
+        res = subprocess.run(
+            ["rsync", "-a", f"{CLUSTER}:laundry-work/results/{run_tag}/", f"{dest}/"],
+            check=False,
+        )
+        if res.returncode == 0:
+            print("Results copied to", dest, flush=True)
+        elif code == 0:
+            raise SystemExit(f"Failed to rsync results from {run_tag} (exit code {res.returncode})")
+        else:
+            print(f"Warning: rsync from {run_tag} failed (exit code {res.returncode})", flush=True)
     if code:
         raise SystemExit(f"Job failed with exit code {code}")
 

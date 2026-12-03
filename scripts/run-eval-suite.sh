@@ -3,7 +3,8 @@
 set -euo pipefail
 umask 077
 export PATH="$HOME/.local/bin:$PATH"
-out="$HOME/laundry-work/results/suite-$(date -u +%Y%m%dT%H%M%SZ)"
+results_root="${LAUNDRY_RESULTS_ROOT:-$HOME/laundry-work/results}"
+out="$results_root/suite-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$out"
 # Keep evaluator home (including eval-suite.json and logs) unreadable to laundryactor.
 chmod 700 "$HOME"

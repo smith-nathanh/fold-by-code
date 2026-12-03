@@ -44,6 +44,7 @@ envs:
   LAUNDRY_SEED_BASE: "100"
   LAUNDRY_EVAL_AGENT: "0"
   LAUNDRY_EVAL_TIMEOUT: "240m"
+  LAUNDRY_RESULTS_SUBDIR: ""
   LAUNDRY_RHO_SPEC: "rho-agent[anthropic] @ git+https://github.com/smith-nathanh/rho-agent.git@4640915e37d371247dd8b153d61653c30dfba604"
   LAUNDRY_MAX_COST: "8"
 setup: |
@@ -51,6 +52,8 @@ setup: |
 run: |
   set -eu
   export PATH="$HOME/.local/bin:$PATH"
+  export LAUNDRY_RESULTS_ROOT="$HOME/laundry-work/results${LAUNDRY_RESULTS_SUBDIR:+/$LAUNDRY_RESULTS_SUBDIR}"
+  mkdir -p "$LAUNDRY_RESULTS_ROOT"
   # The actor's sandbox needs bubblewrap and user namespaces. Find out before
   # the simulator starts, not after the planner check.
   command -v bwrap >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y bubblewrap; }
@@ -67,7 +70,7 @@ run: |
   # submit-practice.py --replay-demos stages this file. The replay needs no model,
   # so it runs alone, without the planner check or the practice session.
   if [ "$mode" = replay ]; then
-    out="$HOME/laundry-work/results/replay-$(date -u +%Y%m%dT%H%M%SZ)"
+    out="$LAUNDRY_RESULTS_ROOT/replay-$(date -u +%Y%m%dT%H%M%SZ)"
     if ! env -u RHO_AGENT_API_KEY timeout 60m uv run --locked python -m foldkit.demo_replay demo-replay.json "$out"; then
       tail -45 "$out/sim.log" | sed -E 's@/sim/[A-Za-z0-9_-]+@/sim/REDACTED@g'
       exit 1
@@ -78,7 +81,7 @@ run: |
     env -u RHO_AGENT_API_KEY timeout "${LAUNDRY_EVAL_TIMEOUT:-240m}" bash scripts/run-eval-suite.sh
     exit 0
   fi
-  out="$HOME/laundry-work/results/lift-$(date -u +%Y%m%dT%H%M%SZ)"
+  out="$LAUNDRY_RESULTS_ROOT/lift-$(date -u +%Y%m%dT%H%M%SZ)"
   if ! env -u RHO_AGENT_API_KEY timeout 18m uv run --locked python -m foldkit.motion_check --lift --garment "$LAUNDRY_GARMENT" --kind "$LAUNDRY_KIND" "$out"; then
     tail -45 "$out/sim.log" | sed -E 's@/sim/[A-Za-z0-9_-]+@/sim/REDACTED@g'
     exit 1

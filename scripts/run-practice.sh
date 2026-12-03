@@ -8,7 +8,9 @@ unset RHO_AGENT_API_KEY OPENAI_API_KEY ANTHROPIC_API_KEY RHO_AGENT_BASE_URL RHO_
 umask 077
 export PATH="$HOME/.local/bin:$PATH"
 root=$PWD
-out="$HOME/laundry-work/results/practice-$(date -u +%Y%m%dT%H%M%SZ)"
+results_root="${LAUNDRY_RESULTS_ROOT:-$HOME/laundry-work/results}"
+mkdir -p "$results_root"
+out="$results_root/practice-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir "$out"
 # The job's working copy names the garment and holds the evaluator's code and logs.
 chmod 700 "$HOME"

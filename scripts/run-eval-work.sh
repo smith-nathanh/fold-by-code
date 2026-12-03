@@ -3,7 +3,8 @@
 set -euo pipefail
 umask 077
 export PATH="$HOME/.local/bin:$PATH"
-out="$HOME/laundry-work/results/eval-$(date -u +%Y%m%dT%H%M%SZ)"
+results_root="${LAUNDRY_RESULTS_ROOT:-$HOME/laundry-work/results}"
+out="$results_root/eval-$(date -u +%Y%m%dT%H%M%SZ)"
 mkdir -p "$out"
 actor_dir=$(mktemp -d /var/tmp/laundry-eval-XXXXXXXX)
 id laundryactor >/dev/null 2>&1 || sudo useradd --create-home --shell /bin/bash laundryactor
