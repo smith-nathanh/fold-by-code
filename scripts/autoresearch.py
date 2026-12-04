@@ -113,8 +113,10 @@ def main():
     parser.add_argument("--max-total-cost", type=float, default=40.0)
     parser.add_argument("--max-rounds", type=int, default=None,
                         help="max rounds (defaults to 4 for agent-driven, 8 for single-category)")
-    parser.add_argument("--target-rate", type=float, default=0.80)
-    parser.add_argument("--min-category-rate", type=float, default=0.625)
+    parser.add_argument("--target-rate", type=float, default=None,
+                        help="optional overall Dev rate early-stop threshold (default: disabled)")
+    parser.add_argument("--min-category-rate", type=float, default=0.625,
+                        help="per-category minimum Dev rate required alongside --target-rate")
     parser.add_argument("--plateau-rounds", type=int, default=None,
                         help="consecutive discards before stopping (defaults to 2 for agent-driven, 3 for single-category)")
     parser.add_argument("--max-category-drop", type=int, default=1)

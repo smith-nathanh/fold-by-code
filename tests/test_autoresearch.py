@@ -111,6 +111,7 @@ class AutoresearchLogicTest(unittest.TestCase):
         self.assertEqual((t2["kind"], t2["garment"]), ("pant_long", "Pant_Long_Seen_1"))
         self.assertEqual((t_skip["kind"], t_skip["garment"]), ("pant_short", "Pant_Short_Seen_1"))
         self.assertTrue(set(t1["seeds"]).isdisjoint(t2["seeds"]))
+        self.assertFalse(meets_target(self._summary(8, 8), target_rate=None, min_category_rate=0.625))
         self.assertFalse(meets_target(self._summary(8, 4), target_rate=0.75, min_category_rate=0.625))
         self.assertTrue(meets_target(self._summary(7, 6), target_rate=0.75, min_category_rate=0.625))
 

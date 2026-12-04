@@ -46,8 +46,10 @@ def should_keep(candidate: dict, champion: dict, max_category_drop: int = 1) -> 
     return False, f"no improvement (tied at {cand_f} folds)"
 
 
-def meets_target(summary: dict, target_rate: float, min_category_rate: float) -> bool:
+def meets_target(summary: dict, target_rate: float | None, min_category_rate: float) -> bool:
     """Whether a Dev summary meets both overall and per-category stopping thresholds."""
+    if target_rate is None:
+        return False
     if float(summary.get("rate", 0.0)) < target_rate:
         return False
     cats = summary.get("by_category") or {}
