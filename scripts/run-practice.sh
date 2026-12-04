@@ -52,14 +52,24 @@ if [[ "$harness" == rho-agent ]]; then
   fi
 else
   uv pip install --python "$actor_dir/venv/bin/python" numpy pillow
+  ensure_node20() {
+    local major=0
+    if command -v node >/dev/null 2>&1; then
+      major=$(node -v 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/' || echo 0)
+    fi
+    if (( major < 20 )); then
+      curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
+      sudo apt-get install -y nodejs
+    fi
+  }
   if [[ "$harness" == claude-code ]] && ! command -v claude >/dev/null 2>&1; then
-    command -v npm >/dev/null 2>&1 || { sudo apt-get update -qq; sudo apt-get install -y nodejs npm; }
+    ensure_node20
     sudo npm install -g @anthropic-ai/claude-code
   elif [[ "$harness" == codex ]] && ! command -v codex >/dev/null 2>&1; then
-    command -v npm >/dev/null 2>&1 || { sudo apt-get update -qq; sudo apt-get install -y nodejs npm; }
+    ensure_node20
     sudo npm install -g @openai/codex
   elif [[ "$harness" == gemini-cli ]] && ! command -v gemini >/dev/null 2>&1; then
-    command -v npm >/dev/null 2>&1 || { sudo apt-get update -qq; sudo apt-get install -y nodejs npm; }
+    ensure_node20
     sudo npm install -g @google/gemini-cli
   fi
 fi
