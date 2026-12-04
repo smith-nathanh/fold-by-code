@@ -1,0 +1,438 @@
+"""Harness-agnostic runner adapters for coding agents driving foldkit.
+
+Supports:
+  - rho-agent   (default, Anthropic/OpenAI via rho_agent SDK + bwrap sandbox)
+  - claude-code (Anthropic Claude Code CLI: `claude -p ... --output-format json`)
+  - codex       (OpenAI Codex CLI: `codex exec --json --full-auto ...`)
+  - custom      (arbitrary CLI template via LAUNDRY_HARNESS_CMD)
+"""
+from __future__ import annotations
+
+import asyncio
+from dataclasses import dataclass
+import json
+import os
+from pathlib import Path
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+
+
+SUPPORTED_HARNESSES = ("rho-agent", "claude-code", "codex", "custom")
+
+# USD per million tokens: (input, cached_input, output) for fallback pricing
+# when a CLI reports token counts without a precomputed total_cost_usd.
+FALLBACK_PRICES = {
+    "gpt-6.2-sol": (2.0, 0.1, 10.0),
+    "gpt-6.2-astra": (8.0, 0.4, 40.0),
+}
+
+PREFLIGHT = """
+import glob, os, socket, sys
+sys.path.insert(0, os.getcwd())
+from foldkit import Robot
+assert 'joints' in Robot().observe(), 'bridge gave no observation'
+for path in sys.argv[1:]:
+    assert not os.access(path, os.R_OK), path + ' is readable by the actor'
+for entry in glob.glob('/proc/[0-9]*/cmdline'):
+    if entry.split('/')[2] == str(os.getpid()):
+        continue
+    try:
+        command = open(entry, 'rb').read()
+    except OSError:
+        continue
+    assert b'sim-observer' not in command and b'foldkit.bridge' not in command, \\
+        'the simulator or bridge process is visible to the actor'
+probe = socket.socket()
+probe.settimeout(3)
+try:
+    probe.connect(('169.254.169.254', 80))
+except OSError:
+    pass
+else:
+    raise AssertionError('the cloud metadata service is reachable by the actor')
+"""
+
+
+@dataclass
+class HarnessResult:
+    status: str
+    usage: dict
+    text: str
+
+
+def api_key_env_name(harness: str, model: str) -> str:
+    if harness == "claude-code":
+        return "ANTHROPIC_API_KEY"
+    if harness == "codex":
+        return "OPENAI_API_KEY"
+    return "ANTHROPIC_API_KEY" if model.startswith("claude-") else "OPENAI_API_KEY"
+
+
+def run_preflight(workspace: Path, deny_paths: list[str], *, harness: str, store_dir: Path) -> None:
+    """Verify bridge connectivity and evaluator/metadata isolation before any LLM call."""
+    preflight = workspace.parent / "preflight.py"
+    preflight.write_text(PREFLIGHT, encoding="utf-8")
+    try:
+        if harness == "rho-agent":
+            from rho_agent import Access
+            from rho_agent.sandbox import create_sandbox
+            access = Access(deny_read=Access().deny_read + (str(store_dir),))
+            sandbox = create_sandbox(access, workspace)
+            cmd = sandbox.wrap([sys.executable, str(preflight), *deny_paths])
+            subprocess.run(cmd, cwd=workspace, env=sandbox.env(), check=True)
+        else:
+            bwrap = shutil.which("bwrap")
+            if bwrap:
+                cmd = [
+                    bwrap, "--ro-bind", "/", "/",
+                    "--bind", str(workspace), str(workspace),
+                    "--unshare-pid", "--proc", "/proc", "--dev", "/dev",
+                    sys.executable, str(preflight), *deny_paths,
+                ]
+            else:
+                cmd = [sys.executable, str(preflight), *deny_paths]
+            subprocess.run(cmd, cwd=workspace, check=True)
+    finally:
+        preflight.unlink(missing_ok=True)
+
+
+def parse_claude_code_output(stdout: str, stderr: str, returncode: int) -> HarnessResult:
+    """Parse `claude -p --output-format json` stdout into a normalized HarnessResult."""
+    data = None
+    for line in reversed(stdout.splitlines()):
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            obj = json.loads(line)
+            if isinstance(obj, dict):
+                data = obj
+                break
+        except json.JSONDecodeError:
+            continue
+    if data is None:
+        try:
+            obj = json.loads(stdout)
+            if isinstance(obj, dict):
+                data = obj
+        except json.JSONDecodeError:
+            data = {}
+
+    raw_usage = data.get("usage") if isinstance(data.get("usage"), dict) else {}
+    cost = data.get("total_cost_usd")
+    if cost is None:
+        cost = data.get("cost_usd", raw_usage.get("total_cost_usd", 0.0))
+    usage = {
+        "total_input_tokens": int(raw_usage.get("input_tokens", 0) or 0),
+        "total_output_tokens": int(raw_usage.get("output_tokens", 0) or 0),
+        "total_cached_tokens": int(raw_usage.get("cache_read_input_tokens", 0) or 0),
+        "total_cost_usd": float(cost or 0.0),
+        "num_turns": int(data.get("num_turns", 0) or 0),
+    }
+    text = str(data.get("result") or stdout.strip() or stderr.strip())
+    is_error = bool(data.get("is_error")) or returncode != 0
+    subtype = data.get("subtype")
+    if is_error:
+        status = f"error({subtype or returncode})"
+    else:
+        status = "completed"
+    return HarnessResult(status=status, usage=usage, text=text)
+
+
+def parse_codex_output(stdout: str, stderr: str, returncode: int, model: str = "") -> HarnessResult:
+    """Parse `codex exec --json` JSONL events into a normalized HarnessResult."""
+    in_tok = out_tok = cached_tok = 0
+    explicit_cost: float | None = None
+    messages: list[str] = []
+    for line in stdout.splitlines():
+        line = line.strip()
+        if not line:
+            continue
+        try:
+            ev = json.loads(line)
+        except json.JSONDecodeError:
+            continue
+        if not isinstance(ev, dict):
+            continue
+        u = ev.get("usage")
+        if isinstance(u, dict):
+            in_tok += int(u.get("input_tokens", 0) or 0)
+            out_tok += int(u.get("output_tokens", 0) or 0)
+            cached_tok += int(u.get("cached_input_tokens", 0) or 0)
+            if u.get("total_cost_usd") is not None:
+                explicit_cost = float(u["total_cost_usd"])
+        item = ev.get("item") if isinstance(ev.get("item"), dict) else None
+        if item and item.get("type") in ("agent_message", "message"):
+            txt = item.get("text") or ""
+            if isinstance(txt, str) and txt.strip():
+                messages.append(txt.strip())
+        elif ev.get("type") == "agent_message" and isinstance(ev.get("text"), str):
+            messages.append(ev["text"].strip())
+
+    if explicit_cost is not None:
+        cost = explicit_cost
+    elif model in FALLBACK_PRICES:
+        p_in, p_cached, p_out = FALLBACK_PRICES[model]
+        uncached = max(0, in_tok - cached_tok)
+        cost = (uncached * p_in + cached_tok * p_cached + out_tok * p_out) / 1_000_000.0
+    else:
+        cost = 0.0
+
+    usage = {
+        "total_input_tokens": in_tok,
+        "total_output_tokens": out_tok,
+        "total_cached_tokens": cached_tok,
+        "total_cost_usd": round(cost, 6),
+    }
+    text = messages[-1] if messages else (stdout.strip() or stderr.strip())
+    status = "completed" if returncode == 0 else f"error({returncode})"
+    return HarnessResult(status=status, usage=usage, text=text)
+
+
+async def _run_rho_agent(
+    *,
+    prompt: str,
+    system_prompt: str,
+    workspace: Path,
+    store_dir: Path,
+    model: str,
+    api_key: str,
+    reasoning_effort: str,
+    max_cost_usd: float,
+    max_wall_seconds: float,
+    max_turns: int,
+    allow_view_image: bool,
+) -> HarnessResult:
+    from rho_agent import Access, Agent, AgentConfig, SessionStore
+    from rho_agent.client.pricing import can_price, prices_from_env
+
+    is_anthropic = model.startswith("claude-")
+    base_url = "https://api.anthropic.com" if is_anthropic else "https://api.openai.com/v1"
+    if model in FALLBACK_PRICES:
+        p_in, p_cached, p_out = FALLBACK_PRICES[model]
+        os.environ.update(
+            RHO_AGENT_PRICE_INPUT=str(p_in),
+            RHO_AGENT_PRICE_CACHED_INPUT=str(p_cached),
+            RHO_AGENT_PRICE_OUTPUT=str(p_out),
+        )
+    if not can_price(model, prices_from_env()):
+        raise RuntimeError(f"Missing model price for cost accounting: {model}")
+    access = Access(deny_read=Access().deny_read + (str(store_dir),))
+    tools = ["bash", "view_image"] if allow_view_image else ["bash"]
+    cfg = AgentConfig(
+        model=model,
+        base_url=base_url,
+        system_prompt=system_prompt,
+        working_dir=str(workspace),
+        access=access,
+        tools=tools,
+        reasoning_effort=reasoning_effort,
+        max_cost_usd=max_cost_usd,
+        max_wall_seconds=max_wall_seconds,
+        max_call_seconds=120,
+        compact_at_tokens=240_000,
+    )
+    os.environ["RHO_AGENT_API_KEY"] = api_key
+    try:
+        session = SessionStore(store_dir).create_session(Agent(cfg))
+    finally:
+        os.environ.pop("RHO_AGENT_API_KEY", None)
+    res = await session.run(prompt, max_turns=max_turns)
+    return HarnessResult(status=res.status, usage=res.usage or {}, text=res.text or "")
+
+
+def _run_claude_code(
+    *,
+    prompt: str,
+    system_prompt: str,
+    workspace: Path,
+    model: str,
+    api_key: str,
+    max_cost_usd: float,
+    max_wall_seconds: float,
+    max_turns: int,
+) -> HarnessResult:
+    binary = shutil.which("claude")
+    if not binary:
+        raise RuntimeError("claude-code harness requested but `claude` CLI is not on PATH")
+    cmd = [
+        binary,
+        "-p", prompt,
+        "--output-format", "json",
+        "--dangerously-skip-permissions",
+        "--max-turns", str(max_turns),
+        "--max-budget-usd", f"{max_cost_usd:.2f}",
+        "--append-system-prompt", system_prompt,
+    ]
+    if model:
+        cmd += ["--model", model]
+    env = dict(os.environ, ANTHROPIC_API_KEY=api_key)
+    try:
+        proc = subprocess.run(
+            cmd, cwd=workspace, env=env, capture_output=True, text=True,
+            timeout=max(30.0, max_wall_seconds),
+        )
+        return parse_claude_code_output(proc.stdout, proc.stderr, proc.returncode)
+    except subprocess.TimeoutExpired as exc:
+        out = exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        err = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        parsed = parse_claude_code_output(out, err, 124)
+        parsed.status = "timeout"
+        return parsed
+
+
+def _run_codex(
+    *,
+    prompt: str,
+    system_prompt: str,
+    workspace: Path,
+    model: str,
+    api_key: str,
+    reasoning_effort: str,
+    max_wall_seconds: float,
+) -> HarnessResult:
+    binary = shutil.which("codex")
+    if not binary:
+        raise RuntimeError("codex harness requested but `codex` CLI is not on PATH")
+    full_prompt = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
+    cmd = [
+        binary, "exec",
+        "--json",
+        "--full-auto",
+        "--skip-git-repo-check",
+        "-C", str(workspace),
+    ]
+    if model:
+        cmd += ["--model", model]
+    if reasoning_effort:
+        cmd += ["-c", f'model_reasoning_effort="{reasoning_effort}"']
+    cmd.append(full_prompt)
+    env = dict(os.environ, OPENAI_API_KEY=api_key)
+    try:
+        proc = subprocess.run(
+            cmd, cwd=workspace, env=env, capture_output=True, text=True,
+            timeout=max(30.0, max_wall_seconds),
+        )
+        return parse_codex_output(proc.stdout, proc.stderr, proc.returncode, model=model)
+    except subprocess.TimeoutExpired as exc:
+        out = exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        err = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        parsed = parse_codex_output(out, err, 124, model=model)
+        parsed.status = "timeout"
+        return parsed
+
+
+def _run_custom(
+    *,
+    custom_cmd: str,
+    prompt: str,
+    system_prompt: str,
+    workspace: Path,
+    model: str,
+    api_key: str,
+    max_cost_usd: float,
+    max_wall_seconds: float,
+    max_turns: int,
+) -> HarnessResult:
+    if not custom_cmd.strip():
+        raise RuntimeError("custom harness requires LAUNDRY_HARNESS_CMD (--harness-cmd)")
+    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as fh:
+        fh.write(f"{system_prompt}\n\n{prompt}" if system_prompt else prompt)
+        prompt_file = Path(fh.name)
+    try:
+        formatted = custom_cmd.format(
+            prompt_file=str(prompt_file),
+            workspace=str(workspace),
+            model=model,
+            max_cost_usd=f"{max_cost_usd:.2f}",
+            max_turns=str(max_turns),
+        )
+        cmd = shlex.split(formatted)
+        env = dict(os.environ)
+        env[api_key_env_name("custom", model)] = api_key
+        proc = subprocess.run(
+            cmd, cwd=workspace, env=env, capture_output=True, text=True,
+            timeout=max(30.0, max_wall_seconds),
+        )
+        status = "completed" if proc.returncode == 0 else f"error({proc.returncode})"
+        return HarnessResult(
+            status=status,
+            usage={"total_cost_usd": 0.0},
+            text=(proc.stdout.strip() or proc.stderr.strip()),
+        )
+    except subprocess.TimeoutExpired:
+        return HarnessResult(status="timeout", usage={"total_cost_usd": 0.0}, text="")
+    finally:
+        prompt_file.unlink(missing_ok=True)
+
+
+async def run_harness(
+    harness: str,
+    *,
+    prompt: str,
+    system_prompt: str,
+    workspace: Path,
+    store_dir: Path,
+    model: str,
+    api_key: str,
+    reasoning_effort: str,
+    max_cost_usd: float,
+    max_wall_seconds: float,
+    max_turns: int,
+    allow_view_image: bool = True,
+    custom_cmd: str = "",
+) -> HarnessResult:
+    if harness == "rho-agent":
+        return await _run_rho_agent(
+            prompt=prompt,
+            system_prompt=system_prompt,
+            workspace=workspace,
+            store_dir=store_dir,
+            model=model,
+            api_key=api_key,
+            reasoning_effort=reasoning_effort,
+            max_cost_usd=max_cost_usd,
+            max_wall_seconds=max_wall_seconds,
+            max_turns=max_turns,
+            allow_view_image=allow_view_image,
+        )
+    if harness == "claude-code":
+        return await asyncio.to_thread(
+            _run_claude_code,
+            prompt=prompt,
+            system_prompt=system_prompt,
+            workspace=workspace,
+            model=model,
+            api_key=api_key,
+            max_cost_usd=max_cost_usd,
+            max_wall_seconds=max_wall_seconds,
+            max_turns=max_turns,
+        )
+    if harness == "codex":
+        return await asyncio.to_thread(
+            _run_codex,
+            prompt=prompt,
+            system_prompt=system_prompt,
+            workspace=workspace,
+            model=model,
+            api_key=api_key,
+            reasoning_effort=reasoning_effort,
+            max_wall_seconds=max_wall_seconds,
+        )
+    if harness == "custom":
+        return await asyncio.to_thread(
+            _run_custom,
+            custom_cmd=custom_cmd,
+            prompt=prompt,
+            system_prompt=system_prompt,
+            workspace=workspace,
+            model=model,
+            api_key=api_key,
+            max_cost_usd=max_cost_usd,
+            max_wall_seconds=max_wall_seconds,
+            max_turns=max_turns,
+        )
+    raise ValueError(f"Unsupported harness {harness!r}; expected one of {SUPPORTED_HARNESSES}")

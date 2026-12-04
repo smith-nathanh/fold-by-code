@@ -6,12 +6,15 @@ import json
 import math
 import os
 import secrets
+import signal
 from pathlib import Path
-from threading import Condition
+from threading import Condition, Thread
 from time import monotonic
 from uuid import uuid4
 
 from .png import write_png
+from .video import encode_episode_frames
+from .work_guard import SnapshotStore
 
 # Longest run of targets one submission may carry. At about 0.35 s of wall time
 # per simulated step this stays well inside the actor's shell and HTTP timeouts.
@@ -26,9 +29,10 @@ class Session:
     """One or more garment tasks/starts attempted over one or more episodes."""
 
     def __init__(self, garment, kind, seed, budget, log, timeout=500, episodes=1,
-                 frames=None, frame_every=5, poses=None,
+                 frames=None, frame_every=5, encode_video=False, poses=None,
                  choose_pose=False, max_attempts_per_start=3, tasks=None,
-                 practice_pool=None, seed_base=100, reset_timeout=None):
+                 practice_pool=None, seed_base=100, reset_timeout=None,
+                 work_dir=None, work_user=None, verified_snapshots=None):
         if max_attempts_per_start <= 0:
             raise ValueError("max_attempts_per_start must be positive")
         self.practice_pool = None
@@ -81,6 +85,11 @@ class Session:
         self.episodes = episodes
         self.frames = frames  # folder for the overhead view of every few steps, or None
         self.frame_every = frame_every
+        self.encode_video = bool(encode_video)
+        self._encoders: list[Thread] = []
+        self.work_dir = Path(work_dir) if work_dir else None
+        self.work_user = work_user
+        self.snapshot_store = SnapshotStore(verified_snapshots) if (work_dir and verified_snapshots) else None
         self.log = log
         self.timeout = timeout
         self.reset_timeout = timeout if reset_timeout is None else reset_timeout
@@ -160,6 +169,28 @@ class Session:
         self.log.write(json.dumps(dict(elapsed_s=monotonic()-self.start, **event)) + "\n")
         self.log.flush()
 
+    def _schedule_video_encode(self, episode_idx):
+        if not (self.encode_video and self.frames):
+            return
+        frame_dir = self.frames / f"episode-{episode_idx}"
+        if not frame_dir.is_dir():
+            return
+
+        def _worker():
+            try:
+                encode_episode_frames(frame_dir, frame_every=self.frame_every)
+            except Exception as exc:
+                with self.changed:
+                    self.record(event="video_error", episode=episode_idx, error=repr(exc))
+
+        t = Thread(target=_worker, daemon=True)
+        t.start()
+        self._encoders.append(t)
+
+    def wait_for_encoders(self, timeout=60):
+        for t in list(self._encoders):
+            t.join(timeout=timeout)
+
     def finish_episode(self, reason, session_over=False):
         if self.episode_ended is None:
             self.episode_ended = reason
@@ -173,6 +204,7 @@ class Session:
             self.record(event="episode_end", episode=self.episode,
                         start_index=self.start_index, start_attempt=self.start_attempt,
                         reason=reason, targets_issued=self.steps)
+            self._schedule_video_encode(self.episode)
         elif session_over and self.episode_ended == "reset":
             # Surface simulator crashes/exits that happen mid-reset instead of
             # masking them behind the transient "reset" marker.
@@ -314,6 +346,19 @@ class Session:
                     ):
                         raise ValueError("each target must contain 12 finite joint angles")
                 self.record(event="submit", frame=self.frame["frame"], targets=rows)
+                if self.snapshot_store is not None and self.work_dir is not None:
+                    try:
+                        digest = self.snapshot_store.record(
+                            self.work_dir,
+                            episode=self.episode,
+                            step=self.steps,
+                            read_as_user=self.work_user,
+                        )
+                        if digest:
+                            self.record(event="work_verified", episode=self.episode,
+                                        step=self.steps, digest=digest)
+                    except Exception as exc:
+                        self.record(event="work_snapshot_error", error=repr(exc))
                 self.pending.extend(rows)
                 self.frame = None
                 self.changed.notify_all()
@@ -576,6 +621,14 @@ def main():
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--frames", type=Path, help="save the overhead view here every few steps")
     parser.add_argument("--frame-every", type=int, default=5)
+    parser.add_argument("--encode-video", action="store_true",
+                        help="encode each episode's PNG frames into an MP4 on completion and delete raw PNGs")
+    parser.add_argument("--work-dir", type=Path,
+                        help="actor work/ directory to snapshot on /actor/submit for verified-code enforcement")
+    parser.add_argument("--work-user", default=None,
+                        help="optional OS user to read --work-dir via sudo -n -u")
+    parser.add_argument("--verified-snapshots", type=Path,
+                        help="evaluator directory storing verified work/ snapshots")
     parser.add_argument("--timeout", type=float, default=500,
                         help="seconds the simulator waits for the actor before the session ends")
     parser.add_argument("--pose", type=float, nargs="+", metavar="N",
@@ -628,23 +681,34 @@ def main():
                           args.kind if not tasks else tasks[0]["kind"],
                           args.seed, args.budget, log,
                           episodes=args.episodes, frames=args.frames,
-                          frame_every=args.frame_every, timeout=args.timeout,
+                          frame_every=args.frame_every, encode_video=args.encode_video,
+                          timeout=args.timeout,
                           choose_pose=args.choose_pose,
                           poses=poses, tasks=tasks,
                           practice_pool=practice_pool,
                           seed_base=args.seed_base,
-                          max_attempts_per_start=args.max_attempts_per_start)
+                          max_attempts_per_start=args.max_attempts_per_start,
+                          work_dir=args.work_dir,
+                          work_user=args.work_user,
+                          verified_snapshots=args.verified_snapshots)
         with server_for(session, args.port) as server:
             url_file = args.log.with_suffix(args.log.suffix + ".sim-url")
             with url_file.open("x") as output:
                 output.write(server.simulator_url + "\n")
             print(f"Listening on http://127.0.0.1:{server.server_port}", flush=True)
+            def _on_term(signum, frame):
+                Thread(target=server.shutdown, daemon=True).start()
+            signal.signal(signal.SIGTERM, _on_term)
             try:
                 server.serve_forever()
             except KeyboardInterrupt:
                 with session.changed:
                     session.finish("operator_interrupted")
             finally:
+                with session.changed:
+                    if session.episode_ended is None and session.started:
+                        session.finish("bridge_shutdown")
+                session.wait_for_encoders()
                 url_file.unlink(missing_ok=True)
 
 

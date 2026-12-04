@@ -231,6 +231,7 @@ def run_task_batch(tasks: list[dict], *,
             first["garment"], first["kind"], first["seed"], budget, log,
             timeout=300, reset_timeout=reset_timeout,
             episodes=len(tasks), frames=out_dir / "frames",
+            frame_every=2, encode_video=True,
             tasks=tasks, max_attempts_per_start=1,
         )
         with server_for(session, port) as server:
@@ -341,6 +342,7 @@ def run_task_batch(tasks: list[dict], *,
                 watcher.join(timeout=10)
                 server.shutdown()
                 listener.join(timeout=10)
+                session.wait_for_encoders(timeout=60)
     return results, sim_exited_early
 
 

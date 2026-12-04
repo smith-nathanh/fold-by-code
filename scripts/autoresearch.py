@@ -93,8 +93,10 @@ def main():
     parser.add_argument("--train-split", type=Path, required=True, help="path to splits/train.json")
     parser.add_argument("--dev-split", type=Path, required=True, help="path to splits/dev.json")
     parser.add_argument("--eval-module", default="work.fold")
-    parser.add_argument("--model", default="claude-fable-5-2",
-                        choices=["gpt-6.2-sol", "gpt-6.2-astra", "claude-fable-5-2"])
+    parser.add_argument("--harness", default="rho-agent",
+                        choices=["rho-agent", "claude-code", "codex", "custom"])
+    parser.add_argument("--harness-cmd", default="")
+    parser.add_argument("--model", default="claude-fable-5-2")
     parser.add_argument("--reasoning-effort", default="medium", choices=["low", "medium", "high"])
     parser.add_argument("--mode", default="agent-driven",
                         choices=["agent-driven", "single-category"],
@@ -221,10 +223,13 @@ def main():
                     "--max-attempts-per-start", str(args.max_attempts_per_start),
                     "--budget", str(args.budget),
                     "--dev-report", str(dev_report_path),
+                    "--harness", args.harness,
                     "--model", args.model,
                     "--reasoning-effort", args.reasoning_effort,
                     "--max-cost", f"{remaining_cap:.2f}",
                 ]
+                if args.harness_cmd:
+                    submit_args += ["--harness-cmd", args.harness_cmd]
                 if champion_dir.exists():
                     submit_args += ["--prior-work", str(champion_dir)]
                 if args.env_file is not None:
@@ -249,10 +254,13 @@ def main():
                     "--max-attempts-per-start", str(args.max_attempts_per_start),
                     "--budget", str(args.budget),
                     "--dev-report", str(dev_report_path),
+                    "--harness", args.harness,
                     "--model", args.model,
                     "--reasoning-effort", args.reasoning_effort,
                     "--max-cost", f"{remaining_cap:.2f}",
                 ]
+                if args.harness_cmd:
+                    submit_args += ["--harness-cmd", args.harness_cmd]
                 if champion_dir.exists():
                     submit_args += ["--prior-work", str(champion_dir)]
                 if args.env_file is not None:
@@ -298,15 +306,22 @@ def main():
             state["plateau"] += 1
             state["last_discarded_category"] = target["kind"] if args.mode == "single-category" else None
             actor_summary = "(no summary)"
-            agent_file = practice_dir / "agent-result.json"
-            if agent_file.is_file():
-                summary_lines = (json.loads(agent_file.read_text()).get("text") or "").strip().splitlines()
-                if summary_lines:
-                    actor_summary = summary_lines[0][:240]
+            for fname in ("consolidation-result.json", "agent-result.json"):
+                res_file = practice_dir / fname
+                if res_file.is_file():
+                    summary_lines = [
+                        ln.strip()
+                        for ln in (json.loads(res_file.read_text()).get("text") or "").splitlines()
+                        if ln.strip()
+                    ]
+                    if summary_lines:
+                        actor_summary = " ".join(summary_lines[:2])[:280]
+                        break
+            cat_str = ", ".join(f"{c}={format_cat_cell(candidate_summary, c)}" for c in CATEGORIES)
             with lessons_path.open("a", encoding="utf-8") as fh:
                 fh.write(
                     f"- **Round {round_idx} DISCARDED** (`{target['kind']}`, {reason}; "
-                    f"dev {candidate_summary['folded']}/{candidate_summary['total']}): {actor_summary}\n"
+                    f"dev {candidate_summary['folded']}/{candidate_summary['total']} [{cat_str}]): {actor_summary}\n"
                 )
 
         state["pending_eval"] = None

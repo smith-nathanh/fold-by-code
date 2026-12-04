@@ -79,8 +79,13 @@ def main():
                         help="action budget per episode (defaults to 600 for eval modes, else 1500)")
     parser.add_argument("--max-attempts-per-start", type=int, default=3,
                         help="max attempts on one start before advancing when --starts is used")
+    parser.add_argument("--harness", default="rho-agent",
+                        choices=["rho-agent", "claude-code", "codex", "custom"],
+                        help="coding-agent harness to drive the practice session")
+    parser.add_argument("--harness-cmd", default="",
+                        help="command template for --harness custom (supports {prompt_file}, {workspace}, {model})")
     parser.add_argument("--model", default="gpt-6.2-sol",
-                        choices=["gpt-6.2-sol", "gpt-6.2-astra", "claude-fable-5-2"])
+                        help="model name (e.g. claude-fable-5-2, gpt-6.2-sol, gpt-6.2-astra)")
     parser.add_argument("--reasoning-effort", default="medium", choices=["low", "medium", "high"])
     parser.add_argument("--no-consolidate", action="store_true",
                         help="skip the post-episode work/ consolidation turn")
@@ -133,7 +138,12 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     key = ""
     if not (args.debug_session or args.replay_demos or args.eval_module or args.eval_suite):
-        key_name = "ANTHROPIC_API_KEY" if args.model.startswith("claude-") else "OPENAI_API_KEY"
+        if args.harness == "claude-code":
+            key_name = "ANTHROPIC_API_KEY"
+        elif args.harness == "codex":
+            key_name = "OPENAI_API_KEY"
+        else:
+            key_name = "ANTHROPIC_API_KEY" if args.model.startswith("claude-") else "OPENAI_API_KEY"
         key = _load_api_key(key_name, args.env_file, repo)
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp) / "stage"
@@ -184,6 +194,8 @@ def main():
                           "LAUNDRY_BUDGET": str(args.budget),
                           "LAUNDRY_EPISODES": str(args.episodes),
                           "LAUNDRY_MAX_ATTEMPTS_PER_START": str(args.max_attempts_per_start),
+                          "LAUNDRY_HARNESS": args.harness,
+                          "LAUNDRY_HARNESS_CMD": args.harness_cmd,
                           "LAUNDRY_MODEL": args.model,
                           "LAUNDRY_REASONING_EFFORT": args.reasoning_effort,
                           "LAUNDRY_CONSOLIDATE": "0" if args.no_consolidate else "1",

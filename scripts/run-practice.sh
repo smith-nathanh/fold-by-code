@@ -31,21 +31,34 @@ else
   bash scripts/prepare-actor.sh "$actor_dir/workspace"
 fi
 cp scripts/practice-agent.py "$actor_dir/workspace/run_trial.py"
+cp foldkit/harnesses.py "$actor_dir/workspace/foldkit/harnesses.py"
 if [[ ${LAUNDRY_HAS_DEV_REPORT:-0} == 1 && -f dev-report.md ]]; then
   cp dev-report.md "$actor_dir/workspace/DEV_REPORT.md"
 fi
-# Install rho-agent from the pinned GitHub spec (or staged local archive if --rho-repo was used).
+# Install actor Python environment and selected coding-agent harness.
+harness="${LAUNDRY_HARNESS:-rho-agent}"
 export UV_PYTHON_INSTALL_DIR="$actor_dir/python" UV_LINK_MODE=copy
 uv python install 3.11
 uv venv --python "$(uv python find --managed-python 3.11)" "$actor_dir/venv"
-if [[ -n ${LAUNDRY_RHO_SPEC:-} ]]; then
-  uv pip install --python "$actor_dir/venv/bin/python" "$LAUNDRY_RHO_SPEC" numpy pillow
-elif [[ -f rho-source.tar ]]; then
-  tar -xf rho-source.tar -C "$actor_dir"
-  uv pip install --python "$actor_dir/venv/bin/python" "$actor_dir/rho-src[anthropic]" numpy pillow
+if [[ "$harness" == rho-agent ]]; then
+  if [[ -n ${LAUNDRY_RHO_SPEC:-} ]]; then
+    uv pip install --python "$actor_dir/venv/bin/python" "$LAUNDRY_RHO_SPEC" numpy pillow
+  elif [[ -f rho-source.tar ]]; then
+    tar -xf rho-source.tar -C "$actor_dir"
+    uv pip install --python "$actor_dir/venv/bin/python" "$actor_dir/rho-src[anthropic]" numpy pillow
+  else
+    echo "Neither LAUNDRY_RHO_SPEC nor rho-source.tar was provided" >&2
+    exit 1
+  fi
 else
-  echo "Neither LAUNDRY_RHO_SPEC nor rho-source.tar was provided" >&2
-  exit 1
+  uv pip install --python "$actor_dir/venv/bin/python" numpy pillow
+  if [[ "$harness" == claude-code ]] && ! command -v claude >/dev/null 2>&1; then
+    command -v npm >/dev/null 2>&1 || { sudo apt-get update -qq; sudo apt-get install -y nodejs npm; }
+    sudo npm install -g @anthropic-ai/claude-code
+  elif [[ "$harness" == codex ]] && ! command -v codex >/dev/null 2>&1; then
+    command -v npm >/dev/null 2>&1 || { sudo apt-get update -qq; sudo apt-get install -y nodejs npm; }
+    sudo npm install -g @openai/codex
+  fi
 fi
 sudo chown -R laundryactor:laundryactor "$actor_dir"
 # The actor needs the bridge and the model API. Keep it away from the cloud
@@ -70,7 +83,7 @@ elif [[ ${LAUNDRY_POSE:-seed} != seed ]]; then
   read -r -a pose <<< "--pose $LAUNDRY_POSE"
   if (( ${#pose[@]} > 7 )); then starts=varied; fi
 fi
-uv run --locked python -m foldkit.bridge --garment "${LAUNDRY_GARMENT:-Top_Long_Seen_0}" --kind "${LAUNDRY_KIND:-top_long}" --seed 0 --budget "${LAUNDRY_BUDGET:-1500}" --episodes "${LAUNDRY_EPISODES:-4}" --max-attempts-per-start "${LAUNDRY_MAX_ATTEMPTS_PER_START:-3}" ${pool[@]+"${pool[@]}"} ${pose[@]+"${pose[@]}"} ${seeds[@]+"${seeds[@]}"} --frames "$out/frames" --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
+uv run --locked python -m foldkit.bridge --garment "${LAUNDRY_GARMENT:-Top_Long_Seen_0}" --kind "${LAUNDRY_KIND:-top_long}" --seed 0 --budget "${LAUNDRY_BUDGET:-1500}" --episodes "${LAUNDRY_EPISODES:-4}" --max-attempts-per-start "${LAUNDRY_MAX_ATTEMPTS_PER_START:-3}" ${pool[@]+"${pool[@]}"} ${pose[@]+"${pose[@]}"} ${seeds[@]+"${seeds[@]}"} --frames "$out/frames" --frame-every 2 --encode-video --work-dir "$actor_dir/workspace/work" --work-user laundryactor --verified-snapshots "$out/verified-work" --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
 bridge=$!
 sim=""
 cleanup() {
@@ -79,11 +92,18 @@ cleanup() {
     wait "$sim" 2>/dev/null || true
   fi
   kill "$bridge" 2>/dev/null || true
+  wait "$bridge" 2>/dev/null || true
   sudo cp -a "$actor_dir/workspace/work" "$out/work" 2>/dev/null || true
   for f in sessions agent-result.json consolidation-result.json; do
     if sudo test -e "$actor_dir/$f"; then sudo cp -a "$actor_dir/$f" "$out/"; fi
   done
   sudo chown -R "$(id -u):$(id -g)" "$out"
+  if [[ -d "$out/work" && -d "$out/verified-work" ]]; then
+    uv run --locked python -m foldkit.work_guard enforce \
+      --work-dir "$out/work" \
+      --store-dir "$out/verified-work" \
+      --report "$out/work-guard.json" || true
+  fi
 }
 trap cleanup EXIT
 for i in {1..90}; do
@@ -99,4 +119,4 @@ uv run --locked python -m foldkit.sim_supervisor \
 sim=$!
 # Use the actor's own uid; no cloud keys in its environment. Only that uid can
 # enter the workspace. The two paths are ones the trial must find unreadable.
-printf '%s\n' "$key" | sudo -u laundryactor -H env -i -C "$actor_dir/workspace" LAUNDRY_MODEL="${LAUNDRY_MODEL:-gpt-6.2-sol}" LAUNDRY_MAX_COST="${LAUNDRY_MAX_COST:-8}" LAUNDRY_STARTS="$starts" LAUNDRY_REASONING_EFFORT="${LAUNDRY_REASONING_EFFORT:-medium}" LAUNDRY_CONSOLIDATE="${LAUNDRY_CONSOLIDATE:-1}" LAUNDRY_EVAL_AGENT="${LAUNDRY_EVAL_AGENT:-0}" HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/bin:/bin" timeout -k 30 165m "$actor_dir/venv/bin/python" run_trial.py "$out" "$root"
+printf '%s\n' "$key" | sudo -u laundryactor -H env -i -C "$actor_dir/workspace" LAUNDRY_HARNESS="$harness" LAUNDRY_HARNESS_CMD="${LAUNDRY_HARNESS_CMD:-}" LAUNDRY_MODEL="${LAUNDRY_MODEL:-gpt-6.2-sol}" LAUNDRY_MAX_COST="${LAUNDRY_MAX_COST:-8}" LAUNDRY_STARTS="$starts" LAUNDRY_REASONING_EFFORT="${LAUNDRY_REASONING_EFFORT:-medium}" LAUNDRY_CONSOLIDATE="${LAUNDRY_CONSOLIDATE:-1}" LAUNDRY_EVAL_AGENT="${LAUNDRY_EVAL_AGENT:-0}" HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/local/bin:/usr/bin:/bin" timeout -k 30 165m "$actor_dir/venv/bin/python" run_trial.py "$out" "$root"

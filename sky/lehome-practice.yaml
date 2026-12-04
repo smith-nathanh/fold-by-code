@@ -35,6 +35,8 @@ envs:
   LAUNDRY_BUDGET: "1500"
   LAUNDRY_EPISODES: "4"
   LAUNDRY_MAX_ATTEMPTS_PER_START: "3"
+  LAUNDRY_HARNESS: rho-agent
+  LAUNDRY_HARNESS_CMD: ""
   LAUNDRY_MODEL: gpt-6.2-sol
   LAUNDRY_REASONING_EFFORT: medium
   LAUNDRY_CONSOLIDATE: "1"
@@ -54,9 +56,9 @@ run: |
   export PATH="$HOME/.local/bin:$PATH"
   export LAUNDRY_RESULTS_ROOT="$HOME/laundry-work/results${LAUNDRY_RESULTS_SUBDIR:+/$LAUNDRY_RESULTS_SUBDIR}"
   mkdir -p "$LAUNDRY_RESULTS_ROOT"
-  # The actor's sandbox needs bubblewrap and user namespaces. Find out before
-  # the simulator starts, not after the planner check.
-  command -v bwrap >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y bubblewrap; }
+  # The actor's sandbox needs bubblewrap and user namespaces, and ffmpeg encodes
+  # compact per-episode MP4 videos instead of keeping gigabytes of raw PNGs.
+  command -v bwrap >/dev/null && command -v ffmpeg >/dev/null || { sudo apt-get update -qq; sudo apt-get install -y bubblewrap ffmpeg; }
   bwrap --ro-bind / / --unshare-pid --proc /proc --dev /dev true
   sudo iptables -L OUTPUT -n >/dev/null
   # submit-practice.py writes the mode. Files left by earlier jobs on this VM
