@@ -188,6 +188,23 @@ class WorkGuardTest(unittest.TestCase):
             self.assertEqual(records[0]["episode"], 0)
             self.assertIn("work_verified", log.getvalue())
 
+    def test_control_files_read_as_user_uses_system_python(self):
+        from unittest.mock import MagicMock, patch
+        import base64
+        from foldkit.work_guard import control_files
+        with TemporaryDirectory() as tmpdir:
+            work = Path(tmpdir) / "work"
+            work.mkdir()
+            payload = json.dumps({"fold.py": base64.b64encode(b"x = 1\n").decode("ascii")})
+            fake = MagicMock(returncode=0, stdout=payload, stderr="")
+            with patch("foldkit.work_guard.subprocess.run", return_value=fake) as mock_run:
+                files = control_files(work, read_as_user="laundryactor")
+            self.assertEqual(files, {"fold.py": b"x = 1\n"})
+            cmd = mock_run.call_args[0][0]
+            self.assertEqual(cmd[:4], ["sudo", "-n", "-u", "laundryactor"])
+            if Path("/usr/bin/python3").exists():
+                self.assertEqual(cmd[4], "/usr/bin/python3")
+
 
 class VideoEncodingTest(unittest.TestCase):
     @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg not installed")

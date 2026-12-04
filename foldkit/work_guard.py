@@ -72,7 +72,7 @@ def control_files(work_dir: Path, read_as_user: str | None = None) -> dict[str, 
     if read_as_user:
         # sys.executable may live inside a 0700 home venv unreadable to read_as_user;
         # prefer world-executable system python3 since _READ_AS_USER_SCRIPT is stdlib-only.
-        py = "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else sys.executable
+        py = "/usr/bin/python3" if Path("/usr/bin/python3").exists() else sys.executable
         proc = subprocess.run(
             [
                 "sudo", "-n", "-u", read_as_user,
