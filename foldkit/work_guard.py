@@ -70,17 +70,25 @@ def control_files(work_dir: Path, read_as_user: str | None = None) -> dict[str, 
     """Read all non-symlink, non-test control .py files under work_dir."""
     work_dir = Path(work_dir)
     if read_as_user:
+        # sys.executable may live inside a 0700 home venv unreadable to read_as_user;
+        # prefer world-executable system python3 since _READ_AS_USER_SCRIPT is stdlib-only.
+        py = "/usr/bin/python3" if os.path.exists("/usr/bin/python3") else sys.executable
         proc = subprocess.run(
             [
                 "sudo", "-n", "-u", read_as_user,
-                sys.executable, "-c", _READ_AS_USER_SCRIPT, str(work_dir),
+                py, "-c", _READ_AS_USER_SCRIPT, str(work_dir),
             ],
             cwd="/",
             capture_output=True,
             text=True,
             timeout=15,
-            check=True,
+            check=False,
         )
+        if proc.returncode != 0:
+            raise RuntimeError(
+                f"work_guard read_as_user={read_as_user!r} failed (rc={proc.returncode}): "
+                f"{(proc.stderr or proc.stdout).strip()}"
+            )
         raw = json.loads(proc.stdout or "{}")
         return {k: base64.b64decode(v) for k, v in sorted(raw.items())}
 
