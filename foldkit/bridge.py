@@ -28,7 +28,7 @@ class Session:
     def __init__(self, garment, kind, seed, budget, log, timeout=500, episodes=1,
                  frames=None, frame_every=5, poses=None,
                  choose_pose=False, max_attempts_per_start=3, tasks=None,
-                 practice_pool=None, seed_base=100):
+                 practice_pool=None, seed_base=100, reset_timeout=None):
         if max_attempts_per_start <= 0:
             raise ValueError("max_attempts_per_start must be positive")
         self.practice_pool = None
@@ -83,8 +83,11 @@ class Session:
         self.frame_every = frame_every
         self.log = log
         self.timeout = timeout
+        self.reset_timeout = timeout if reset_timeout is None else reset_timeout
         self.changed = Condition()
         self.started = False
+        self.restarting_sim = False
+        self.reset_started_at = None
         self.actor_reset_allowed = True
         self.session = None
         self.frame = None
@@ -166,6 +169,7 @@ class Session:
                 self.last_observation = None
             self.pending.clear()
             self.frame = None
+            self.reset_started_at = None
             self.record(event="episode_end", episode=self.episode,
                         start_index=self.start_index, start_attempt=self.start_attempt,
                         reason=reason, targets_issued=self.steps)
@@ -174,8 +178,13 @@ class Session:
             # masking them behind the transient "reset" marker.
             self.episode_ended = reason
             self.last_observation = None
+            self.reset_started_at = None
+        if session_over:
+            self.restarting_sim = False
         if self.ended is None and (session_over or self.episode + 1 >= self.episodes):
             self.ended = reason
+            self.restarting_sim = False
+            self.reset_started_at = None
             self.record(event="end", reason=reason, targets_issued=self.steps,
                         starts_folded=sorted(self.starts_folded))
         self.changed.notify_all()
@@ -219,7 +228,28 @@ class Session:
             if path == "/actor/reset":
                 if not self.actor_reset_allowed:
                     raise ValueError("resets are disabled during this evaluation episode")
-                if self.ended or self.episode + 1 >= self.episodes:
+                if self.ended:
+                    raise ValueError("no episodes left in this session")
+                # If a reset or simulator restart is already in flight and has not
+                # delivered frame 0 yet, wait for it instead of burning another episode.
+                if self.next_wanted:
+                    wanted = self.episode + 1
+                    if not self.changed.wait_for(
+                            lambda: self.ended or (self.episode == wanted and (self.frame or self.episode_ended)),
+                            self.reset_timeout):
+                        raise TimeoutError("the simulator did not start the next episode")
+                    if self.frame is None:
+                        return self.status()
+                    return {**self.frame, "stall_seconds_left": self.timeout}
+                if self.started and self.episode_ended is None and self.steps == 0 and self.frame is None:
+                    if not self.changed.wait_for(
+                            lambda: self.ended or self.frame or self.episode_ended,
+                            self.reset_timeout):
+                        raise TimeoutError("the simulator did not start the current episode")
+                    if self.frame is None:
+                        return self.status()
+                    return {**self.frame, "stall_seconds_left": self.timeout}
+                if self.episode + 1 >= self.episodes:
                     raise ValueError("no episodes left in this session")
                 same_start = bool(data.get("same_start", False))
                 category = data.get("category")
@@ -267,7 +297,7 @@ class Session:
                 self.changed.notify_all()
                 if not self.changed.wait_for(
                         lambda: self.ended or (self.episode == wanted and (self.frame or self.episode_ended)),
-                        self.timeout):
+                        self.reset_timeout):
                     raise TimeoutError("the simulator did not start the next episode")
                 if self.frame is None:
                     return self.status()
@@ -291,6 +321,54 @@ class Session:
 
             if path == "/launch_config":
                 return {**self.task, "budget": self.budget}
+            if path == "/sim_health":
+                awaiting = None
+                if (
+                    self.started
+                    and not self.ended
+                    and self.episode_ended is None
+                    and self.steps == 0
+                    and self.frame is None
+                    and self.reset_started_at is not None
+                ):
+                    awaiting = round(monotonic() - self.reset_started_at, 1)
+                return {
+                    "ended": self.ended,
+                    "started": self.started,
+                    "episode": self.episode,
+                    "steps": self.steps,
+                    "episode_ended": self.episode_ended,
+                    "restarting": self.restarting_sim,
+                    "awaiting_first_frame_s": awaiting,
+                }
+            if path == "/sim_restarting":
+                if self.ended:
+                    return {"ended": self.ended, "restarting": False}
+                reason = data.get("reason") or "simulator_restarting"
+                self.record(event="sim_restarting", episode=self.episode,
+                            start_index=self.start_index, start_attempt=self.start_attempt,
+                            steps=self.steps, reason=reason)
+                self.session = None
+                self.pending.clear()
+                self.frame = None
+                self.frame_at = None
+                if self.started and self.episode_ended is None and self.steps == 0:
+                    # Stalled/crashed during garment switch or reset before frame 0:
+                    # replay this exact episode on the fresh simulator without losing a slot.
+                    self.last_observation = None
+                    self.restarting_sim = True
+                    self.reset_started_at = None
+                elif self.started and self.episode_ended is None:
+                    # Crashed mid-episode: end only this episode so remaining episodes stay usable.
+                    self.finish_episode(reason)
+                    self.restarting_sim = False
+                self.changed.notify_all()
+                return {
+                    "restarting": not bool(self.ended),
+                    "replay_episode": self.restarting_sim,
+                    "episode": self.episode,
+                    "ended": self.ended,
+                }
             if path == "/sim_exited":
                 self.finish(data.get("reason") or "simulator_exited")
                 return {}
@@ -301,6 +379,17 @@ class Session:
             if path == "/ping":
                 return {}
             if path == "/next_task":
+                if self.restarting_sim:
+                    if self.ended:
+                        return {"shutdown": True}
+                    self.restarting_sim = False
+                    self.session = session
+                    self.started = True
+                    self.reset_started_at = monotonic()
+                    self.record(event="start", episode=self.episode,
+                                start_index=self.start_index, start_attempt=self.start_attempt,
+                                task=self.task, budget=self.budget, restarted=True)
+                    return self.task
                 if self.started:
                     self.finish_episode("budget" if self.steps == self.budget else "simulator_ended")
                     # The simulator waits here, between episodes, until the actor
@@ -344,6 +433,7 @@ class Session:
                     self.next_same_start = False
                 self.session = session
                 self.started = True
+                self.reset_started_at = monotonic()
                 self.record(event="start", episode=self.episode,
                             start_index=self.start_index, start_attempt=self.start_attempt,
                             task=self.task, budget=self.budget)
@@ -367,6 +457,7 @@ class Session:
                 return {}
             if path != "/infer":
                 raise ValueError("unknown endpoint")
+            self.reset_started_at = None
             if data.get("scene"):
                 self.scene = data["scene"]
             if data.get("observer_error") and not self.observer_error:
@@ -452,7 +543,10 @@ def server_for(session, port):
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(payload)))
             self.end_headers()
-            self.wfile.write(payload)
+            try:
+                self.wfile.write(payload)
+            except BrokenPipeError:
+                pass
 
         def log_message(self, *args):
             pass

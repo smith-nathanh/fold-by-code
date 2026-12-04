@@ -74,7 +74,10 @@ uv run --locked python -m foldkit.bridge --garment "${LAUNDRY_GARMENT:-Top_Long_
 bridge=$!
 sim=""
 cleanup() {
-  if [[ -n "$sim" ]]; then kill "$sim" 2>/dev/null || true; fi
+  if [[ -n "$sim" ]]; then
+    kill "$sim" 2>/dev/null || true
+    wait "$sim" 2>/dev/null || true
+  fi
   kill "$bridge" 2>/dev/null || true
   sudo cp -a "$actor_dir/workspace/work" "$out/work" 2>/dev/null || true
   for f in sessions agent-result.json consolidation-result.json; do
@@ -87,18 +90,12 @@ for i in {1..90}; do
   [[ -s "$out/episode.jsonl.sim-url" ]] && break
   sleep 1
 done
-sim_url=$(cat "$out/episode.jsonl.sim-url")
-(
-  child=""
-  trap 'if [[ -n "$child" ]]; then kill "$child" 2>/dev/null || true; fi' TERM INT
-  rc=0
-  bash scripts/run-agent-sim.sh "$out/episode.jsonl.sim-url" > "$out/sim.log" 2>&1 &
-  child=$!
-  wait "$child" || rc=$?
-  # Tell the bridge immediately if the simulator crashes or exits so the actor
-  # is never left hanging with stale episodes_left.
-  python3 -c 'import json, sys; from urllib.request import Request, urlopen; urlopen(Request(sys.argv[1] + "/sim_exited", json.dumps({"reason": "simulator_exited" if sys.argv[2] == "0" else f"simulator_exited_{sys.argv[2]}"}).encode(), {"Content-Type": "application/json"}), timeout=5)' "$sim_url" "$rc" 2>/dev/null || true
-) &
+uv run --locked python -m foldkit.sim_supervisor \
+  --sim-url-file "$out/episode.jsonl.sim-url" \
+  --log "$out/sim.log" \
+  --reset-stall-s 120 \
+  --boot-stall-s 300 \
+  --max-restarts 3 &
 sim=$!
 # Use the actor's own uid; no cloud keys in its environment. Only that uid can
 # enter the workspace. The two paths are ones the trial must find unreadable.

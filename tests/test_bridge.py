@@ -1,12 +1,15 @@
 import io
 import json
 from pathlib import Path
+import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
+import time
 import unittest
 
 from foldkit import Robot
 from foldkit.bridge import Session, server_for
+from foldkit.sim_supervisor import supervise
 
 
 def observation():
@@ -556,3 +559,200 @@ class ChoosePoseTest(unittest.TestCase):
         tasks, refused = self.run_session(False)
         self.assertIn("does not let the actor place the garment", refused)
         self.assertEqual(tasks, [None, None, None])
+
+
+class SimSupervisorRecoveryTest(unittest.TestCase):
+    def test_sim_restarting_replays_stalled_episode_without_burning_slot(self):
+        pool = {
+            "pant_short": ["Pant_Short_Seen_0"],
+            "pant_long": ["Pant_Long_Seen_0", "Pant_Long_Seen_1"],
+        }
+        session = Session("Pant_Short_Seen_0", "pant_short", 0, 5, io.StringIO(), timeout=3,
+                          episodes=4, practice_pool=pool, seed_base=100)
+        ep1_tasks = []
+
+        def sim_one():
+            t0 = session.handle("/next_task", {"session_id": "sim1"})
+            session.handle("/reset", {"session_id": "sim1"})
+            while not session.handle("/infer", {"session_id": "sim1", **observation()}).get("stop"):
+                pass
+            t1 = session.handle("/next_task", {"session_id": "sim1"})
+            ep1_tasks.append((t1["ep_idx"], t1["garment_name"], t1["seed"]))
+            # Simulate a deadlock inside env.switch_garment(): never sends /infer!
+
+        w1 = Thread(target=sim_one)
+        w1.start()
+        obs0 = session.handle("/actor/observe", {})
+        self.assertEqual((obs0["episode"], obs0["episodes_left"]), (0, 3))
+
+        reset_result = []
+        actor = Thread(target=lambda: reset_result.append(session.handle("/actor/reset", {"category": "pant_long"})))
+        actor.start()
+        w1.join(3)
+        self.assertEqual(ep1_tasks, [(1, "Pant_Long_Seen_0", 101)])
+
+        health = session.handle("/sim_health", {})
+        self.assertIsNotNone(health["awaiting_first_frame_s"])
+        self.assertEqual(health["episode"], 1)
+
+        # Duplicate /actor/reset while episode 1 is awaiting frame 0 must NOT burn episode 1.
+        dup_result = []
+        dup_actor = Thread(target=lambda: dup_result.append(session.handle("/actor/reset", {"category": "pant_long"})))
+        dup_actor.start()
+        time.sleep(0.05)
+
+        reply = session.handle("/sim_restarting", {"reason": "simulator_reset_stall"})
+        self.assertTrue(reply["restarting"])
+        self.assertTrue(reply["replay_episode"])
+        self.assertEqual(reply["episode"], 1)
+
+        # Fresh simulator connects with new session_id and gets the exact stalled episode.
+        launch_cfg = session.handle("/launch_config", {})
+        self.assertEqual((launch_cfg["garment_name"], launch_cfg["seed"]), ("Pant_Long_Seen_0", 101))
+
+        def sim_two():
+            t = session.handle("/next_task", {"session_id": "sim2"})
+            ep1_tasks.append((t["ep_idx"], t["garment_name"], t["seed"]))
+            session.handle("/reset", {"session_id": "sim2"})
+            while not session.handle("/infer", {"session_id": "sim2", **observation()}).get("stop"):
+                pass
+
+        w2 = Thread(target=sim_two)
+        w2.start()
+        actor.join(3)
+        dup_actor.join(3)
+        with session.changed:
+            session.finish("done")
+        w2.join(3)
+
+        self.assertEqual(ep1_tasks, [
+            (1, "Pant_Long_Seen_0", 101),
+            (1, "Pant_Long_Seen_0", 101),
+        ])
+        self.assertEqual(len(reset_result), 1)
+        self.assertEqual((reset_result[0]["episode"], reset_result[0]["episodes_left"],
+                          reset_result[0]["practice_category"]), (1, 2, "pant_long"))
+        self.assertEqual(len(dup_result), 1)
+        self.assertEqual(dup_result[0]["episode"], 1)
+
+    def test_sim_restarting_mid_episode_preserves_remaining_episodes(self):
+        session = Session("Pant_Short_Seen_0", "pant_short", 0, 5, io.StringIO(), timeout=3, episodes=3)
+
+        def sim_one():
+            session.handle("/next_task", {"session_id": "sim1"})
+            session.handle("/reset", {"session_id": "sim1"})
+            act = session.handle("/infer", {"session_id": "sim1", **observation()})
+            self.assertIn("actions", act)
+            # Crash after executing step 0 (steps == 1).
+
+        w1 = Thread(target=sim_one)
+        w1.start()
+        obs0 = session.handle("/actor/observe", {})
+        session.handle("/actor/submit", {"frame": obs0["frame"], "targets": [[0.0] * 12]})
+        w1.join(3)
+
+        reply = session.handle("/sim_restarting", {"reason": "simulator_exited_134"})
+        self.assertTrue(reply["restarting"])
+        self.assertFalse(reply["replay_episode"])
+        self.assertIsNone(reply["ended"])
+        ended0 = session.handle("/actor/observe", {})
+        self.assertTrue(ended0["done"])
+        self.assertEqual((ended0["reason"], ended0["episodes_left"]), ("simulator_exited_134", 2))
+
+        def sim_two():
+            t = session.handle("/next_task", {"session_id": "sim2"})
+            if t.get("shutdown"):
+                return
+            session.handle("/reset", {"session_id": "sim2"})
+            while not session.handle("/infer", {"session_id": "sim2", **observation()}).get("stop"):
+                pass
+
+        w2 = Thread(target=sim_two)
+        w2.start()
+        obs1 = session.handle("/actor/reset", {})
+        self.assertEqual((obs1["episode"], obs1["episodes_left"]), (1, 1))
+        with session.changed:
+            session.finish("done")
+        w2.join(3)
+
+    def test_reset_timeout_surfaces_timeout_for_eval_suite(self):
+        session = Session("Pant_Short_Seen_0", "pant_short", 0, 5, io.StringIO(),
+                          timeout=5, reset_timeout=0.15, episodes=2)
+        session.handle("/next_task", {})
+        session.handle("/reset", {})
+        worker = Thread(target=lambda: session.handle("/infer", observation()))
+        worker.start()
+        session.handle("/actor/observe", {})
+        # Simulator accepts stop=True on /infer and never calls /next_task again (deadlocked).
+        with self.assertRaises(TimeoutError):
+            session.handle("/actor/reset", {})
+        with session.changed:
+            session.finish("done")
+        worker.join(3)
+
+    def test_sim_supervisor_auto_restarts_deadlocked_simulator(self):
+        pool = {
+            "pant_short": ["Pant_Short_Seen_0"],
+            "pant_long": ["Pant_Long_Seen_0"],
+        }
+        session = Session("Pant_Short_Seen_0", "pant_short", 0, 5, io.StringIO(),
+                          timeout=8, episodes=3, practice_pool=pool, seed_base=100)
+        with TemporaryDirectory() as tmpdir, server_for(session, 0) as server:
+            tmp = Path(tmpdir)
+            marker = tmp / "stalled_once"
+            fake_sim = tmp / "fake_sim.py"
+            fake_sim.write_text(
+                "import json, os, sys, time\n"
+                "from pathlib import Path\n"
+                "from urllib.request import Request, urlopen\n"
+                "url = sys.argv[1]\n"
+                "marker = Path(sys.argv[2])\n"
+                "sid = str(os.getpid())\n"
+                "def post(p, b):\n"
+                "    req = Request(url + p, json.dumps({'session_id': sid, **b}).encode(), {'Content-Type': 'application/json'})\n"
+                "    with urlopen(req, timeout=5) as r: return json.load(r)\n"
+                "pixel = {'base64': 'AP8A', 'dtype': 'uint8', 'shape': [1, 1, 3]}\n"
+                "obs = {'observation.state': [0.0]*12, 'check_status': [True], "
+                "'observation.images.top_rgb': pixel, 'observation.images.left_rgb': pixel, 'observation.images.right_rgb': pixel}\n"
+                "post('/launch_config', {})\n"
+                "while True:\n"
+                "    task = post('/next_task', {})\n"
+                "    if task.get('shutdown'): break\n"
+                "    if task['ep_idx'] == 1 and not marker.exists():\n"
+                "        marker.write_text('stalled')\n"
+                "        time.sleep(60)\n"
+                "    post('/reset', {})\n"
+                "    while not post('/infer', obs).get('stop'): pass\n"
+            )
+            listener = Thread(target=server.serve_forever)
+            listener.start()
+            sup_rc = []
+            sup = Thread(
+                target=lambda: sup_rc.append(
+                    supervise(
+                        server.simulator_url,
+                        [sys.executable, str(fake_sim), server.simulator_url, str(marker)],
+                        tmp / "sim.log",
+                        reset_stall_s=0.35,
+                        boot_stall_s=5.0,
+                        max_restarts=2,
+                        poll_interval=0.08,
+                    )
+                )
+            )
+            sup.start()
+            robot = Robot(f"http://127.0.0.1:{server.server_port}")
+            try:
+                obs0 = robot.observe()
+                self.assertEqual((obs0["episode"], obs0["practice_category"]), (0, "pant_short"))
+                obs1 = robot.reset(category="pant_long")
+                self.assertEqual((obs1["episode"], obs1["episodes_left"], obs1["practice_category"]),
+                                 (1, 1, "pant_long"))
+                with session.changed:
+                    session.finish("done")
+            finally:
+                sup.join(8)
+                server.shutdown()
+                listener.join(5)
+            self.assertEqual(sup_rc, [0])
+            self.assertIn("restarting simulator (1/2)", (tmp / "sim.log").read_text())

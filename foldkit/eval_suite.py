@@ -18,6 +18,7 @@ from collections import OrderedDict
 import json
 import os
 from pathlib import Path
+import signal
 import statistics
 import subprocess
 from threading import Thread
@@ -213,6 +214,7 @@ def run_task_batch(tasks: list[dict], *,
                    actor_user: str | None = None,
                    port: int = 0,
                    module_timeout: int = 450,
+                   reset_timeout: int = 120,
                    sim_launcher: list[str] | None = None,
                    on_episode=None) -> tuple[list[dict], bool]:
     """Run an ordered batch of (possibly multi-garment) tasks against one Isaac process.
@@ -227,6 +229,7 @@ def run_task_batch(tasks: list[dict], *,
     with (out_dir / "episode.jsonl").open("x") as log, (out_dir / "sim.log").open("x") as sim_log:
         session = Session(
             first["garment"], first["kind"], first["seed"], budget, log,
+            timeout=300, reset_timeout=reset_timeout,
             episodes=len(tasks), frames=out_dir / "frames",
             tasks=tasks, max_attempts_per_start=1,
         )
@@ -234,7 +237,10 @@ def run_task_batch(tasks: list[dict], *,
             url = f"http://127.0.0.1:{server.server_port}"
             env = dict(os.environ, LAUNDRY_SIM_URL=server.simulator_url)
             sim_cmd = sim_launcher or ["bash", "scripts/run-agent-sim.sh"]
-            sim = subprocess.Popen(sim_cmd, env=env, stdout=sim_log, stderr=subprocess.STDOUT)
+            sim = subprocess.Popen(
+                sim_cmd, env=env, stdout=sim_log, stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
 
             def watch_sim():
                 rc = sim.wait()
@@ -320,11 +326,18 @@ def run_task_batch(tasks: list[dict], *,
                 with session.changed:
                     session.finish("suite_batch_complete")
                 if sim.poll() is None:
-                    sim.terminate()
                     try:
-                        sim.wait(timeout=30)
+                        os.killpg(sim.pid, signal.SIGTERM)
+                    except OSError:
+                        sim.terminate()
+                    try:
+                        sim.wait(timeout=10)
                     except subprocess.TimeoutExpired:
-                        sim.kill()
+                        try:
+                            os.killpg(sim.pid, signal.SIGKILL)
+                        except OSError:
+                            sim.kill()
+                        sim.wait(timeout=5)
                 watcher.join(timeout=10)
                 server.shutdown()
                 listener.join(timeout=10)
