@@ -6,13 +6,9 @@ Can a terminal coding agent write and evolve a reusable Python control library t
 
 For full experiment write-ups and results, see [experiments/](experiments/README.md).
 
-<p align="center">
-  <img src="media/autonomous-fold-179steps.gif" alt="Autonomous 179-step shorts fold by evolved work.fold library" width="480" />
-</p>
-
-| Start (step 0) | Mid-carry (step 110) | Folded (step 175) |
-|---|---|---|
-| ![Start](media/fold-start.png) | ![Mid-carry](media/fold-mid.png) | ![Folded](media/fold-end.png) |
+| Long-sleeve top (held-out Dev, zero-shot, 329 steps) | Long trousers (479 steps) |
+|---|---|
+| ![Autonomous 329-step long-sleeve top fold](media/top-long-fold-329steps.gif) | ![Autonomous 479-step long trousers fold](media/pant-long-fold-479steps.gif) |
 
 ## How the agent controls the robot
 
@@ -66,7 +62,7 @@ fold-by-code/
 ├── sky/             # SkyPilot GCP L4 job specs
 ├── tests/           # CPU unit tests (34 tests, no Isaac required)
 ├── notes/           # engineering notes
-└── media/           # stills and GIF of an autonomous 179-step fold
+└── media/           # GIFs of autonomous multi-step folds by evolved work.fold
 ```
 
 ## Quick start
