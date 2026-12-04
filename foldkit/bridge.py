@@ -181,15 +181,20 @@ class Session:
                 encode_episode_frames(frame_dir, frame_every=self.frame_every)
             except Exception as exc:
                 with self.changed:
-                    self.record(event="video_error", episode=episode_idx, error=repr(exc))
+                    if not getattr(self.log, "closed", False):
+                        self.record(event="video_error", episode=episode_idx, error=repr(exc))
 
         t = Thread(target=_worker, daemon=True)
         t.start()
+        self._encoders = [e for e in self._encoders if e.is_alive()]
         self._encoders.append(t)
 
     def wait_for_encoders(self, timeout=60):
+        deadline = monotonic() + timeout
         for t in list(self._encoders):
-            t.join(timeout=timeout)
+            rem = max(0.0, deadline - monotonic())
+            t.join(timeout=rem)
+        self._encoders = [e for e in self._encoders if e.is_alive()]
 
     def finish_episode(self, reason, session_over=False):
         if self.episode_ended is None:
@@ -597,6 +602,7 @@ def server_for(session, port):
             pass
 
     server = ThreadingHTTPServer(("127.0.0.1", port), Handler)
+    server.daemon_threads = True
     server.simulator_url = f"http://127.0.0.1:{server.server_port}{simulator_prefix}"
     return server
 
@@ -706,7 +712,7 @@ def main():
                     session.finish("operator_interrupted")
             finally:
                 with session.changed:
-                    if session.episode_ended is None and session.started:
+                    if session.ended is None:
                         session.finish("bridge_shutdown")
                 session.wait_for_encoders()
                 url_file.unlink(missing_ok=True)

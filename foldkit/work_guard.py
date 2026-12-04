@@ -1,23 +1,49 @@
 """Track and enforce simulator-verified control code in work/.
 
 During practice, every /actor/submit snapshots the non-test Python control files
-in work/ into an evaluator-owned store. After the agent and consolidator finish,
-`enforce` checks whether the final control files in work/ match ANY snapshot
-that actually executed on the simulator during the session (allowing clean
-rollbacks to earlier verified commits, while reverting blind post-episode edits).
+in work/ into an evaluator-owned store (and an optional initial baseline
+snapshot records inherited --prior-work so rolling back to champion stays valid).
+After the agent and consolidator finish, `enforce` checks whether the final
+control files in work/ match ANY snapshot that actually executed on the
+simulator (or the initial baseline), reverting blind post-episode edits while
+preserving README.md, STATE.md, fixtures/, and offline tests.
 """
 from __future__ import annotations
 
 import argparse
+import base64
 import hashlib
-import io
 import json
 from pathlib import Path
 import subprocess
-import tarfile
+import sys
 
 
 SKIP_DIRS = {".git", "__pycache__", "tests", "fixtures", ".pytest_cache"}
+
+_READ_AS_USER_SCRIPT = """
+import base64, json, os, sys
+from pathlib import Path
+
+SKIP = {".git", "__pycache__", "tests", "fixtures", ".pytest_cache"}
+root = Path(sys.argv[1])
+out = {}
+if root.is_dir():
+    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
+        dirnames[:] = sorted(
+            d for d in dirnames
+            if d not in SKIP and not (Path(dirpath) / d).is_symlink()
+        )
+        for name in sorted(filenames):
+            if not name.endswith(".py") or name.startswith("test_") or name.endswith("_test.py"):
+                continue
+            p = Path(dirpath) / name
+            if p.is_symlink() or not p.is_file():
+                continue
+            rel = p.relative_to(root).as_posix()
+            out[rel] = base64.b64encode(p.read_bytes()).decode("ascii")
+json.dump(out, sys.stdout)
+"""
 
 
 def is_control_file(rel: Path) -> bool:
@@ -31,42 +57,43 @@ def is_control_file(rel: Path) -> bool:
     return True
 
 
+def _has_symlink_component(root: Path, rel: Path) -> bool:
+    cur = root
+    for part in rel.parts:
+        cur = cur / part
+        if cur.is_symlink():
+            return True
+    return False
+
+
 def control_files(work_dir: Path, read_as_user: str | None = None) -> dict[str, bytes]:
-    """Read all non-test control .py files under work_dir as {posix_relpath: bytes}."""
+    """Read all non-symlink, non-test control .py files under work_dir."""
+    work_dir = Path(work_dir)
     if read_as_user:
         proc = subprocess.run(
             [
                 "sudo", "-n", "-u", read_as_user,
-                "tar", "-cf", "-", "-C", str(work_dir),
-                "--exclude=.git", "--exclude=__pycache__", "--exclude=fixtures", ".",
+                sys.executable, "-c", _READ_AS_USER_SCRIPT, str(work_dir),
             ],
+            cwd="/",
             capture_output=True,
+            text=True,
+            timeout=15,
             check=True,
         )
-        out: dict[str, bytes] = {}
-        with tarfile.open(fileobj=io.BytesIO(proc.stdout), mode="r:") as tar:
-            for member in tar.getmembers():
-                if not member.isfile():
-                    continue
-                rel = Path(member.name)
-                if rel.parts and rel.parts[0] == ".":
-                    rel = Path(*rel.parts[1:])
-                if not rel.parts or not is_control_file(rel):
-                    continue
-                fh = tar.extractfile(member)
-                if fh is not None:
-                    out[rel.as_posix()] = fh.read()
-        return dict(sorted(out.items()))
+        raw = json.loads(proc.stdout or "{}")
+        return {k: base64.b64decode(v) for k, v in sorted(raw.items())}
 
-    out = {}
+    out: dict[str, bytes] = {}
     if not work_dir.is_dir():
         return out
     for p in sorted(work_dir.rglob("*.py")):
-        if not p.is_file():
-            continue
         rel = p.relative_to(work_dir)
-        if is_control_file(rel):
-            out[rel.as_posix()] = p.read_bytes()
+        if not is_control_file(rel):
+            continue
+        if _has_symlink_component(work_dir, rel) or not p.is_file():
+            continue
+        out[rel.as_posix()] = p.read_bytes()
     return out
 
 
@@ -78,6 +105,26 @@ def control_digest(files: dict[str, bytes]) -> str:
         h.update(hashlib.sha256(data).digest())
         h.update(b"\n")
     return h.hexdigest()
+
+
+def _safe_write_under(root: Path, rel_str: str, data: bytes) -> None:
+    """Write data to root/rel_str without ever following a symlink outside root."""
+    root_resolved = root.resolve()
+    rel = Path(rel_str)
+    if rel.is_absolute() or ".." in rel.parts:
+        raise ValueError(f"unsafe relative path: {rel_str}")
+    cur = root
+    for part in rel.parts[:-1]:
+        cur = cur / part
+        if cur.is_symlink():
+            cur.unlink()
+        cur.mkdir(exist_ok=True)
+    dest = root / rel
+    if dest.is_symlink():
+        dest.unlink()
+    if not dest.parent.resolve().is_relative_to(root_resolved):
+        raise ValueError(f"resolved path escapes work_dir: {dest}")
+    dest.write_bytes(data)
 
 
 class SnapshotStore:
@@ -94,18 +141,17 @@ class SnapshotStore:
         episode: int,
         step: int,
         read_as_user: str | None = None,
+        allow_empty: bool = True,
     ) -> str | None:
         files = control_files(work_dir, read_as_user=read_as_user)
-        if not files:
+        if not files and not allow_empty:
             return None
         digest = control_digest(files)
         snap_dir = self.store_dir / digest
         if not snap_dir.is_dir():
             snap_dir.mkdir(parents=True, exist_ok=True)
             for rel, data in files.items():
-                dest = snap_dir / rel
-                dest.parent.mkdir(parents=True, exist_ok=True)
-                dest.write_bytes(data)
+                _safe_write_under(snap_dir, rel, data)
         self.store_dir.mkdir(parents=True, exist_ok=True)
         entry = {
             "digest": digest,
@@ -127,13 +173,21 @@ class SnapshotStore:
         ]
 
     def enforce(self, work_dir: Path, *, commit: bool = True) -> dict:
+        work_dir = Path(work_dir)
         records = self.load_records()
         if not records:
             return {"status": "no_verified_snapshots", "reverted": False}
         verified_digests = {r["digest"] for r in records}
         current = control_files(work_dir)
+        # Also remove any control-named symlinks before hashing/comparing.
+        symlinks_present = []
+        if work_dir.is_dir():
+            for p in sorted(work_dir.rglob("*.py")):
+                rel = p.relative_to(work_dir)
+                if is_control_file(rel) and _has_symlink_component(work_dir, rel):
+                    symlinks_present.append(rel.as_posix())
         cur_digest = control_digest(current)
-        if cur_digest in verified_digests:
+        if cur_digest in verified_digests and not symlinks_present:
             return {
                 "status": "verified",
                 "reverted": False,
@@ -141,36 +195,60 @@ class SnapshotStore:
                 "verified_count": len(verified_digests),
             }
 
-        # Untested edits found in control files: restore the latest simulator-verified snapshot
-        # while preserving README.md, STATE.md, fixtures/, and offline tests.
-        last = records[-1]
+        # Prefer the latest non-empty verified snapshot if any exists; otherwise latest record.
+        non_empty = [r for r in records if r.get("files")]
+        last = non_empty[-1] if non_empty else records[-1]
         snap_dir = self.store_dir / last["digest"]
         snap_files = control_files(snap_dir)
+
+        for rel_str in symlinks_present:
+            target = work_dir / rel_str
+            if target.is_symlink():
+                target.unlink()
         for rel in list(current):
             if rel not in snap_files:
                 target = work_dir / rel
-                if target.is_file():
+                if target.is_symlink() or target.is_file():
                     target.unlink()
         for rel, data in snap_files.items():
-            dest = work_dir / rel
-            dest.parent.mkdir(parents=True, exist_ok=True)
-            dest.write_bytes(data)
+            _safe_write_under(work_dir, rel, data)
 
         committed = False
-        if commit and (work_dir / ".git").is_dir():
-            subprocess.run(["git", "-C", str(work_dir), "add", "-A"], check=True)
-            diff = subprocess.run(["git", "-C", str(work_dir), "diff", "--cached", "--quiet"])
-            if diff.returncode != 0:
-                subprocess.run(
-                    [
-                        "git", "-C", str(work_dir), "commit", "-q", "-m",
-                        f"Revert untested post-episode control edits to verified episode {last['episode']} snapshot",
-                    ],
-                    check=True,
-                )
-                committed = True
+        git_error = None
+        if commit and (work_dir / ".git").exists():
+            git_base = [
+                "git",
+                "-c", f"safe.directory={work_dir.resolve()}",
+                "-c", "core.hooksPath=/dev/null",
+                "-c", "core.fsmonitor=false",
+                "-c", "core.autocrlf=false",
+                "-c", "user.name=foldkit-guard",
+                "-c", "user.email=foldkit-guard@local",
+                "-C", str(work_dir),
+            ]
+            git_env = {
+                "PATH": "/usr/local/bin:/usr/bin:/bin",
+                "GIT_CONFIG_NOSYSTEM": "1",
+                "GIT_TERMINAL_PROMPT": "0",
+            }
+            try:
+                subprocess.run([*git_base, "add", "-A"], env=git_env, check=True, capture_output=True)
+                diff = subprocess.run([*git_base, "diff", "--cached", "--quiet"], env=git_env)
+                if diff.returncode != 0:
+                    subprocess.run(
+                        [
+                            *git_base, "commit", "--no-verify", "-q", "-m",
+                            f"Revert untested post-episode control edits to verified episode {last['episode']} snapshot",
+                        ],
+                        env=git_env,
+                        check=True,
+                        capture_output=True,
+                    )
+                    committed = True
+            except subprocess.CalledProcessError as exc:
+                git_error = (exc.stderr or b"").decode(errors="replace").strip() or repr(exc)
 
-        return {
+        out = {
             "status": "reverted_untested",
             "reverted": True,
             "untested_digest": cur_digest,
@@ -179,17 +257,34 @@ class SnapshotStore:
             "restored_step": last["step"],
             "committed": committed,
         }
+        if symlinks_present:
+            out["removed_symlinks"] = symlinks_present
+        if git_error:
+            out["git_error"] = git_error
+        return out
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=["enforce"])
+    parser.add_argument("action", choices=["baseline", "enforce"])
     parser.add_argument("--work-dir", type=Path, required=True)
     parser.add_argument("--store-dir", type=Path, required=True)
+    parser.add_argument("--read-as-user", default=None)
     parser.add_argument("--report", type=Path, default=None)
     parser.add_argument("--no-commit", action="store_true")
     args = parser.parse_args()
-    result = SnapshotStore(args.store_dir).enforce(args.work_dir, commit=not args.no_commit)
+    store = SnapshotStore(args.store_dir)
+    if args.action == "baseline":
+        digest = store.record(
+            args.work_dir,
+            episode=-1,
+            step=0,
+            read_as_user=args.read_as_user,
+            allow_empty=False,
+        )
+        result = {"status": "baseline_recorded" if digest else "baseline_empty", "digest": digest}
+    else:
+        result = store.enforce(args.work_dir, commit=not args.no_commit)
     if args.report is not None:
         args.report.write_text(json.dumps(result, indent=2) + "\n", encoding="utf-8")
     print(json.dumps(result))

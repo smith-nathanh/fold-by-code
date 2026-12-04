@@ -4,7 +4,7 @@ set -euo pipefail
 set +x
 : "${RHO_AGENT_API_KEY:?missing model API credential}"
 key=$RHO_AGENT_API_KEY
-unset RHO_AGENT_API_KEY OPENAI_API_KEY ANTHROPIC_API_KEY RHO_AGENT_BASE_URL RHO_AGENT_API
+unset RHO_AGENT_API_KEY OPENAI_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY CODEX_API_KEY RHO_AGENT_BASE_URL RHO_AGENT_API
 umask 077
 export PATH="$HOME/.local/bin:$PATH"
 root=$PWD
@@ -54,26 +54,43 @@ else
   uv pip install --python "$actor_dir/venv/bin/python" numpy pillow
   ensure_node20() {
     local major=0
-    if command -v node >/dev/null 2>&1; then
-      major=$(node -v 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/' || echo 0)
+    if PATH=/usr/local/bin:/usr/bin:/bin command -v node >/dev/null 2>&1; then
+      major=$(PATH=/usr/local/bin:/usr/bin:/bin node -v 2>/dev/null | sed -E 's/^v([0-9]+).*/\1/' || echo 0)
     fi
     if (( major < 20 )); then
-      curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -E bash -
-      sudo apt-get install -y nodejs
+      (
+        umask 022
+        curl -fsSL https://deb.nodesource.com/setup_22.x | sudo -H DEBIAN_FRONTEND=noninteractive bash -
+        sudo -H DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs
+      )
     fi
   }
-  if [[ "$harness" == claude-code ]] && ! command -v claude >/dev/null 2>&1; then
-    ensure_node20
-    sudo npm install -g @anthropic-ai/claude-code
-  elif [[ "$harness" == codex ]] && ! command -v codex >/dev/null 2>&1; then
-    ensure_node20
-    sudo npm install -g @openai/codex
-  elif [[ "$harness" == gemini-cli ]] && ! command -v gemini >/dev/null 2>&1; then
-    ensure_node20
-    sudo npm install -g @google/gemini-cli
+  install_global_cli() {
+    local bin_name=$1 pkg_name=$2
+    if ! sudo -u laundryactor env -i PATH=/usr/local/bin:/usr/bin:/bin bash -c "command -v $bin_name >/dev/null 2>&1"; then
+      ensure_node20
+      (
+        umask 022
+        sudo -H npm install -g "$pkg_name"
+        sudo chmod -R a+rX /usr/lib/node_modules /usr/local/lib/node_modules 2>/dev/null || true
+      )
+    fi
+  }
+  if [[ "$harness" == claude-code ]]; then
+    install_global_cli claude @anthropic-ai/claude-code
+  elif [[ "$harness" == codex ]]; then
+    install_global_cli codex @openai/codex
+  elif [[ "$harness" == gemini-cli ]]; then
+    install_global_cli gemini @google/gemini-cli
   fi
 fi
 sudo chown -R laundryactor:laundryactor "$actor_dir"
+# Record inherited --prior-work control files (if any) so clean rollbacks to
+# the inherited champion always pass verified-code enforcement.
+uv run --locked python -m foldkit.work_guard baseline \
+  --work-dir "$actor_dir/workspace/work" \
+  --read-as-user laundryactor \
+  --store-dir "$out/verified-work" >/dev/null
 # The actor needs the bridge and the model API. Keep it away from the cloud
 # metadata service, which hands out this VM's credentials, and from every other
 # local service, including the simulator's side of the bridge.

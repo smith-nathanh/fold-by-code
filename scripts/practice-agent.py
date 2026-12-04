@@ -1,4 +1,4 @@
-"""Run one bounded coding-agent session (rho-agent, claude-code, codex, or custom)."""
+"""Run one bounded coding-agent session (rho-agent, claude-code, codex, gemini-cli, or custom)."""
 import asyncio
 import json
 import os
@@ -6,7 +6,13 @@ from pathlib import Path
 import sys
 import time
 
-from foldkit.harnesses import SUPPORTED_HARNESSES, run_harness, run_preflight
+from foldkit.harnesses import (
+    SUPPORTED_HARNESSES,
+    default_model_for_harness,
+    run_harness,
+    run_preflight,
+    validate_harness_runtime,
+)
 
 # scripts/run-practice.sh and sky/lehome-practice.yaml allow for MAX_WALL_MINUTES
 # plus simulator start-up; raise their timeouts together with this one.
@@ -26,10 +32,14 @@ async def main():
     if harness not in SUPPORTED_HARNESSES:
         raise RuntimeError(f"Unsupported harness: {harness}")
     custom_cmd = os.environ.get("LAUNDRY_HARNESS_CMD", "")
-    model = os.environ.get("LAUNDRY_MODEL", "gpt-6.2-sol")
+    model = os.environ.get("LAUNDRY_MODEL") or default_model_for_harness(harness)
     reasoning_effort = os.environ.get("LAUNDRY_REASONING_EFFORT", "medium")
     if reasoning_effort not in ("low", "medium", "high"):
         raise RuntimeError(f"Unsupported reasoning effort: {reasoning_effort}")
+
+    # Fail fast on missing CLI binaries, pricing, or mismatched harness/model
+    # before waiting for Isaac Sim to boot in run_preflight().
+    validate_harness_runtime(harness, model, custom_cmd=custom_cmd)
 
     # Before any inference, check from inside the actor's own OS sandbox that the
     # public bridge works and that the evaluator's side is out of reach.
@@ -145,10 +155,11 @@ async def main():
                 "comes first, so save anything worth keeping to work/ as you go."
             )
 
+        img_hint = "view_image" if harness == "rho-agent" else "your image-viewing tool"
         result = await run_harness(
             harness,
             prompt=prompt,
-            system_prompt="You are controlling a simulated two-arm robot. Work from the terminal and inspect camera images with view_image.",
+            system_prompt=f"You are controlling a simulated two-arm robot. Work from the terminal and inspect camera images with {img_hint}.",
             workspace=workspace,
             store_dir=store,
             model=model,
@@ -163,6 +174,15 @@ async def main():
         (workspace.parent / "agent-result.json").write_text(json.dumps(
             dict(harness=harness, status=result.status, usage=result.usage, text=result.text), indent=2))
         print("Actor ended:", result.status, "usage:", result.usage, flush=True)
+
+        # Fail fast if a third-party CLI errored immediately at startup/auth before
+        # doing any work, so autoresearch does not waste a full Dev eval.
+        total_tokens = (
+            int((result.usage or {}).get("total_input_tokens", 0) or 0)
+            + int((result.usage or {}).get("total_output_tokens", 0) or 0)
+        )
+        if result.status.startswith("error(") and total_tokens == 0 and int((result.usage or {}).get("num_turns", 0) or 0) == 0:
+            raise SystemExit(f"Actor harness failed before executing any turns: {result.status}: {result.text[:400]}")
 
         # Post-episode consolidation: run a short CPU-only wrap-up turn to tidy
         # work/, update STATE.md/README.md, verify offline tests, and commit to git.
@@ -179,8 +199,9 @@ async def main():
                     "The robot episodes are over. Do NOT contact the robot bridge.\n"
                     "Review work/ (`git -C work status`, `git -C work diff`, and files in work/ and scratch/) "
                     "and leave work/ clean and ready for the next agent:\n"
-                    "1. Remove throwaway one-off scripts, raw debug PNGs, and hardcoded joint recordings "
-                    "from work/ (keep reusable modules, offline tests, and lightweight observation fixtures).\n"
+                    "1. Remove throwaway non-Python junk (raw debug PNGs, logs, hardcoded `.npy` dumps) "
+                    "from work/ (keep reusable modules, offline tests, and lightweight observation fixtures; "
+                    "do NOT delete or edit `.py` control modules that existed during simulator runs).\n"
                     "2. Do NOT introduce untested edits to control `.py` files (the harness enforces that "
                     "control code at HEAD matches a simulator-tested snapshot from this session). If an "
                     "uncommitted or post-episode edit was never tested on the simulator, revert it to the "

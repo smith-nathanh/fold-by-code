@@ -20,6 +20,7 @@ from foldkit.harnesses import (
     parse_codex_output,
     parse_gemini_cli_output,
     run_harness,
+    validate_harness_model_pair,
 )
 from foldkit.video import encode_episode_frames
 from foldkit.work_guard import SnapshotStore, is_control_file
@@ -93,6 +94,62 @@ class WorkGuardTest(unittest.TestCase):
             self.assertIn("dead end: X", (work / "STATE.md").read_text())
             self.assertEqual((work / "test_offline.py").read_text(), "assert True\n")
 
+    def test_enforce_blocks_symlink_overwrite_and_untrusted_git_hooks(self):
+        with TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            work = root / "work"
+            work.mkdir()
+            _init_git_repo(work)
+            victim = root / "victim.txt"
+            victim.write_text("DO_NOT_TOUCH")
+            hook_ran = root / "hook_ran"
+            hook = work / ".git/hooks/pre-commit"
+            hook.write_text(f"#!/bin/sh\ntouch {hook_ran}\nexit 1\n")
+            hook.chmod(0o755)
+
+            store = SnapshotStore(root / "verified-work")
+            (work / "fold.py").write_text("SAFE = 1\n")
+            store.record(work, episode=0, step=0)
+
+            # Replace work/fold.py with a symlink pointing outside work/
+            (work / "fold.py").unlink()
+            (work / "fold.py").symlink_to(victim)
+
+            res = store.enforce(work, commit=True)
+            self.assertTrue(res["reverted"])
+            self.assertEqual(victim.read_text(), "DO_NOT_TOUCH")
+            self.assertFalse((work / "fold.py").is_symlink())
+            self.assertEqual((work / "fold.py").read_text(), "SAFE = 1\n")
+            self.assertFalse(hook_ran.exists())
+
+    def test_enforce_allows_rollback_to_baseline_and_catches_empty_work_blind_file(self):
+        with TemporaryDirectory() as tmpdir:
+            root = Path(tmpdir)
+            work = root / "work"
+            work.mkdir()
+            store = SnapshotStore(root / "verified-work")
+            # Baseline inherited champion
+            (work / "fold.py").write_text("CHAMPION = 1\n")
+            store.record(work, episode=-1, step=0, allow_empty=False)
+            # Tested v2 during episode 0
+            (work / "fold.py").write_text("V2 = 2\n")
+            store.record(work, episode=0, step=0)
+            # Roll back to inherited champion -> must stay verified!
+            (work / "fold.py").write_text("CHAMPION = 1\n")
+            res = store.enforce(work, commit=False)
+            self.assertEqual(res["status"], "verified")
+            self.assertFalse(res["reverted"])
+
+            # Separate empty-work session: submitted with empty work/, then wrote blind fold.py
+            work2 = root / "work2"
+            work2.mkdir()
+            store2 = SnapshotStore(root / "verified-work-2")
+            store2.record(work2, episode=0, step=0, allow_empty=True)
+            (work2 / "fold.py").write_text("UNTESTED = True\n")
+            res2 = store2.enforce(work2, commit=False)
+            self.assertEqual(res2["status"], "reverted_untested")
+            self.assertFalse((work2 / "fold.py").exists())
+
     def test_bridge_submit_records_verified_work_snapshot(self):
         with TemporaryDirectory() as tmpdir:
             root = Path(tmpdir)
@@ -151,6 +208,30 @@ class VideoEncodingTest(unittest.TestCase):
             self.assertTrue(mp4.is_file())
             self.assertGreater(mp4.stat().st_size, 0)
             self.assertFalse(ep_dir.exists())
+
+    @unittest.skipUnless(shutil.which("ffmpeg"), "ffmpeg not installed")
+    def test_encode_episode_frames_works_with_relative_path(self):
+        import os
+        with TemporaryDirectory() as tmpdir:
+            old_cwd = os.getcwd()
+            try:
+                os.chdir(tmpdir)
+                rel_dir = Path("rel_frames/episode-0")
+                rel_dir.mkdir(parents=True)
+                for idx in range(3):
+                    arr = np.full((31, 41, 3), idx * 40, dtype=np.uint8)  # odd dims too (M4)
+                    encoded = {
+                        "base64": base64.b64encode(arr.tobytes()).decode("ascii"),
+                        "dtype": "uint8",
+                        "shape": [31, 41, 3],
+                    }
+                    write_png(encoded, rel_dir / f"{idx * 2:05d}.png", 1)
+                mp4 = encode_episode_frames(rel_dir, frame_every=2, hold_seconds=0.2, remove_pngs=True)
+                self.assertIsNotNone(mp4)
+                self.assertTrue(mp4.is_file())
+                self.assertFalse(rel_dir.exists())
+            finally:
+                os.chdir(old_cwd)
 
 
 class HarnessesTest(unittest.TestCase):
@@ -214,6 +295,37 @@ class HarnessesTest(unittest.TestCase):
         self.assertEqual(res.usage["total_reasoning_tokens"], 50_000)
         # 500k uncached * $3/M + 500k cached * $0.15/M + 100k (cand+thoughts) * $15/M = $1.50 + $0.075 + $1.50 = $3.075
         self.assertAlmostEqual(res.usage["total_cost_usd"], 3.075, places=4)
+
+    def test_harness_model_validation_and_parser_edge_cases(self):
+        with self.assertRaises(ValueError):
+            validate_harness_model_pair("rho-agent", "gemini-4-neon")
+        with self.assertRaises(ValueError):
+            validate_harness_model_pair("gemini-cli", "claude-fable-5-2")
+        with self.assertRaises(ValueError):
+            validate_harness_model_pair("codex", "gemini-4-neon")
+        validate_harness_model_pair("gemini-cli", "gemini-4-neon")
+
+        # Gemini preamble containing braces + trailing text
+        noisy = 'Warning: skipped config {"x": 1}\n' + json.dumps({
+            "response": "ok",
+            "stats": {"models": {"gemini-4-neon": {"tokens": {"input": 100, "cached": 0, "candidates": 10, "thoughts": 0}}}},
+        }) + "\ntrailing log\n"
+        g_res = parse_gemini_cli_output(noisy, "", 0, model="gemini-4-neon")
+        self.assertEqual((g_res.status, g_res.text, g_res.usage["total_input_tokens"]), ("completed", "ok", 100))
+
+        # Claude subtype error_max_turns with is_error=False
+        c_res = parse_claude_code_output(json.dumps({"subtype": "error_max_turns", "is_error": False, "result": "limit"}), "", 0)
+        self.assertEqual(c_res.status, "error_max_turns")
+
+        # Codex does not double-count non-turn.completed usage & surfaces turn.failed
+        codex_out = "\n".join([
+            json.dumps({"type": "item.completed", "usage": {"input_tokens": 9999, "output_tokens": 9999}}),
+            json.dumps({"type": "turn.completed", "usage": {"input_tokens": 1000, "cached_input_tokens": 0, "output_tokens": 500}}),
+            json.dumps({"type": "turn.failed", "message": "rate limit"}),
+        ])
+        x_res = parse_codex_output(codex_out, "", 0, model="gpt-6.2-sol")
+        self.assertEqual(x_res.usage["total_input_tokens"], 1000)
+        self.assertTrue(x_res.status.startswith("error("))
 
     def test_run_custom_harness(self):
         with TemporaryDirectory() as tmpdir:

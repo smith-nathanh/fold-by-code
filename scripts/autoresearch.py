@@ -33,6 +33,7 @@ from foldkit.autoresearch import (
     should_keep,
 )
 from foldkit.eval_suite import CATEGORIES, load_suite, render_dev_report, summarize_suite
+from foldkit.harnesses import SUPPORTED_HARNESSES, default_model_for_harness, validate_harness_model_pair
 
 
 def _run_submit(sky_python: Path, args: list[str], dry_run: bool) -> Path | None:
@@ -94,9 +95,9 @@ def main():
     parser.add_argument("--dev-split", type=Path, required=True, help="path to splits/dev.json")
     parser.add_argument("--eval-module", default="work.fold")
     parser.add_argument("--harness", default="rho-agent",
-                        choices=["rho-agent", "claude-code", "codex", "gemini-cli", "custom"])
+                        choices=list(SUPPORTED_HARNESSES))
     parser.add_argument("--harness-cmd", default="")
-    parser.add_argument("--model", default="claude-fable-5-2")
+    parser.add_argument("--model", default=None)
     parser.add_argument("--reasoning-effort", default="medium", choices=["low", "medium", "high"])
     parser.add_argument("--mode", default="agent-driven",
                         choices=["agent-driven", "single-category"],
@@ -124,6 +125,12 @@ def main():
     parser.add_argument("--dry-run", action="store_true",
                         help="print planned commands without launching SkyPilot jobs")
     args = parser.parse_args()
+    if args.model is None:
+        args.model = "claude-fable-5-2" if args.harness == "rho-agent" else default_model_for_harness(args.harness)
+    try:
+        validate_harness_model_pair(args.harness, args.model)
+    except ValueError as exc:
+        parser.error(str(exc))
     if args.episodes is None:
         args.episodes = 32 if args.mode == "agent-driven" else 16
     if args.max_cost_per_round is None:
@@ -306,7 +313,7 @@ def main():
             state["plateau"] += 1
             state["last_discarded_category"] = target["kind"] if args.mode == "single-category" else None
             actor_summary = "(no summary)"
-            for fname in ("consolidation-result.json", "agent-result.json"):
+            for fname in ("agent-result.json", "consolidation-result.json"):
                 res_file = practice_dir / fname
                 if res_file.is_file():
                     summary_lines = [
@@ -317,11 +324,17 @@ def main():
                     if summary_lines:
                         actor_summary = " ".join(summary_lines[:2])[:280]
                         break
+            guard_note = ""
+            guard_file = practice_dir / "work-guard.json"
+            if guard_file.is_file():
+                g = json.loads(guard_file.read_text())
+                if g.get("reverted"):
+                    guard_note = f" [work-guard reverted untested edits to ep {g.get('restored_episode')}]"
             cat_str = ", ".join(f"{c}={format_cat_cell(candidate_summary, c)}" for c in CATEGORIES)
             with lessons_path.open("a", encoding="utf-8") as fh:
                 fh.write(
                     f"- **Round {round_idx} DISCARDED** (`{target['kind']}`, {reason}; "
-                    f"dev {candidate_summary['folded']}/{candidate_summary['total']} [{cat_str}]): {actor_summary}\n"
+                    f"dev {candidate_summary['folded']}/{candidate_summary['total']} [{cat_str}]){guard_note}: {actor_summary}\n"
                 )
 
         state["pending_eval"] = None

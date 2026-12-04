@@ -13,6 +13,15 @@ import uuid
 import sky
 from dotenv import dotenv_values
 
+import sys
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from foldkit.harnesses import (
+    SUPPORTED_HARNESSES,
+    api_key_env_name,
+    default_model_for_harness,
+    validate_harness_model_pair,
+)
+
 CLUSTER = "laundry-practice"
 RHO_AGENT_REPO = "https://github.com/smith-nathanh/rho-agent.git"
 RHO_AGENT_COMMIT = "4640915e37d371247dd8b153d61653c30dfba604"
@@ -80,12 +89,12 @@ def main():
     parser.add_argument("--max-attempts-per-start", type=int, default=3,
                         help="max attempts on one start before advancing when --starts is used")
     parser.add_argument("--harness", default="rho-agent",
-                        choices=["rho-agent", "claude-code", "codex", "gemini-cli", "custom"],
+                        choices=list(SUPPORTED_HARNESSES),
                         help="coding-agent harness to drive the practice session")
     parser.add_argument("--harness-cmd", default="",
                         help="command template for --harness custom (supports {prompt_file}, {workspace}, {model})")
-    parser.add_argument("--model", default="gpt-6.2-sol",
-                        help="model name (e.g. claude-fable-5-2, gpt-6.2-sol, gpt-6.2-astra)")
+    parser.add_argument("--model", default=None,
+                        help="model name (defaults per harness: claude-fable-5-2, gpt-6.2-sol, gemini-4-neon)")
     parser.add_argument("--reasoning-effort", default="medium", choices=["low", "medium", "high"])
     parser.add_argument("--no-consolidate", action="store_true",
                         help="skip the post-episode work/ consolidation turn")
@@ -96,6 +105,13 @@ def main():
                         help="optional local rho-agent git checkout to archive instead of installing from GitHub")
     parser.add_argument("--max-cost", type=float, default=8, help="model spend cap in USD")
     args = parser.parse_args()
+    if args.model is None:
+        args.model = default_model_for_harness(args.harness)
+    if not (args.debug_session or args.replay_demos or args.eval_module or args.eval_suite):
+        try:
+            validate_harness_model_pair(args.harness, args.model)
+        except ValueError as exc:
+            parser.error(str(exc))
     poses = [args.start_pose] if args.start_pose else []
     if args.starts:
         poses = [entry["pose"] for entry in json.loads(args.starts.read_text())]
@@ -138,18 +154,7 @@ def main():
     repo = Path(__file__).resolve().parents[1]
     key = ""
     if not (args.debug_session or args.replay_demos or args.eval_module or args.eval_suite):
-        if args.harness == "claude-code":
-            key_name = "ANTHROPIC_API_KEY"
-        elif args.harness == "codex":
-            key_name = "OPENAI_API_KEY"
-        elif args.harness == "gemini-cli":
-            key_name = "GEMINI_API_KEY"
-        elif args.model.startswith("claude-"):
-            key_name = "ANTHROPIC_API_KEY"
-        elif args.model.startswith("gemini-"):
-            key_name = "GEMINI_API_KEY"
-        else:
-            key_name = "OPENAI_API_KEY"
+        key_name = api_key_env_name(args.harness, args.model)
         key = _load_api_key(key_name, args.env_file, repo)
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp) / "stage"

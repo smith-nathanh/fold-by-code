@@ -3,7 +3,7 @@
 Supports:
   - rho-agent   (default, Anthropic/OpenAI via rho_agent SDK + bwrap sandbox)
   - claude-code (Anthropic Claude Code CLI: `claude -p ... --output-format json`)
-  - codex       (OpenAI Codex CLI: `codex exec --json --full-auto ...`)
+  - codex       (OpenAI Codex CLI: `codex exec --json ...`)
   - gemini-cli  (Google Gemini CLI: `gemini --output-format json --yolo -p ...`)
   - custom      (arbitrary CLI template via LAUNDRY_HARNESS_CMD)
 """
@@ -23,12 +23,22 @@ import tempfile
 
 SUPPORTED_HARNESSES = ("rho-agent", "claude-code", "codex", "gemini-cli", "custom")
 
+DEFAULT_MODELS = {
+    "rho-agent": "gpt-6.2-sol",
+    "claude-code": "claude-fable-5-2",
+    "codex": "gpt-6.2-sol",
+    "gemini-cli": "gemini-4-neon",
+    "custom": "gpt-6.2-sol",
+}
+
 # USD per million tokens: (input, cached_input, output) for fallback pricing
 # when a CLI reports token counts without a precomputed total_cost_usd.
 FALLBACK_PRICES = {
     "gpt-6.2-sol": (2.0, 0.1, 10.0),
     "gpt-6.2-astra": (8.0, 0.4, 40.0),
     "gemini-4-neon": (3.0, 0.15, 15.0),
+    "gemini-2.5-pro": (1.25, 0.3125, 10.0),
+    "gemini-2.5-flash": (0.15, 0.0375, 0.60),
 }
 
 PREFLIGHT = """
@@ -65,6 +75,10 @@ class HarnessResult:
     text: str
 
 
+def default_model_for_harness(harness: str) -> str:
+    return DEFAULT_MODELS.get(harness, "gpt-6.2-sol")
+
+
 def api_key_env_name(harness: str, model: str) -> str:
     if harness == "claude-code":
         return "ANTHROPIC_API_KEY"
@@ -77,6 +91,73 @@ def api_key_env_name(harness: str, model: str) -> str:
     if model.startswith("gemini-"):
         return "GEMINI_API_KEY"
     return "OPENAI_API_KEY"
+
+
+def validate_harness_model_pair(harness: str, model: str) -> None:
+    if harness not in SUPPORTED_HARNESSES:
+        raise ValueError(f"Unsupported harness {harness!r}; expected one of {SUPPORTED_HARNESSES}")
+    if harness == "rho-agent" and model.startswith("gemini-"):
+        raise ValueError(
+            f"Model {model!r} is not supported on harness 'rho-agent' "
+            f"(Gemini requires thought_signature preservation); use --harness gemini-cli"
+        )
+    if harness == "claude-code" and (model.startswith("gpt-") or model.startswith("gemini-")):
+        raise ValueError(f"Model {model!r} does not match harness 'claude-code'")
+    if harness == "codex" and (model.startswith("claude-") or model.startswith("gemini-")):
+        raise ValueError(f"Model {model!r} does not match harness 'codex'")
+    if harness == "gemini-cli" and (model.startswith("claude-") or model.startswith("gpt-")):
+        raise ValueError(f"Model {model!r} does not match harness 'gemini-cli'")
+
+
+def validate_harness_runtime(harness: str, model: str, custom_cmd: str = "") -> None:
+    """Fail fast before Isaac Sim boots if harness binary/pricing/config is invalid."""
+    validate_harness_model_pair(harness, model)
+    if harness == "rho-agent":
+        from rho_agent.client.pricing import can_price, prices_from_env
+        if model in FALLBACK_PRICES:
+            p_in, p_cached, p_out = FALLBACK_PRICES[model]
+            os.environ.update(
+                RHO_AGENT_PRICE_INPUT=str(p_in),
+                RHO_AGENT_PRICE_CACHED_INPUT=str(p_cached),
+                RHO_AGENT_PRICE_OUTPUT=str(p_out),
+            )
+        if not can_price(model, prices_from_env()):
+            raise RuntimeError(f"Missing model price for cost accounting: {model}")
+    elif harness == "claude-code":
+        if not shutil.which("claude"):
+            raise RuntimeError("claude-code harness requested but `claude` CLI is not on PATH")
+    elif harness == "codex":
+        if not shutil.which("codex"):
+            raise RuntimeError("codex harness requested but `codex` CLI is not on PATH")
+    elif harness == "gemini-cli":
+        if not shutil.which("gemini"):
+            raise RuntimeError("gemini-cli harness requested but `gemini` CLI is not on PATH")
+    elif harness == "custom":
+        if not custom_cmd.strip():
+            raise RuntimeError("custom harness requires LAUNDRY_HARNESS_CMD (--harness-cmd)")
+
+
+def _price_tuple(model: str) -> tuple[float, float, float] | None:
+    env_in = os.environ.get("LAUNDRY_PRICE_INPUT")
+    env_out = os.environ.get("LAUNDRY_PRICE_OUTPUT")
+    if env_in and env_out:
+        env_cached = os.environ.get("LAUNDRY_PRICE_CACHED_INPUT", env_in)
+        return float(env_in), float(env_cached), float(env_out)
+    return FALLBACK_PRICES.get(model)
+
+
+def _wrap_bwrap(cmd: list[str], workspace: Path) -> list[str]:
+    """Run non-rho-agent CLIs inside the same bwrap PID/FS isolation as preflight."""
+    bwrap = shutil.which("bwrap")
+    if not bwrap:
+        return cmd
+    ws = str(workspace.resolve())
+    wrapped = [bwrap, "--ro-bind", "/", "/", "--bind", ws, ws]
+    home = Path(os.environ.get("HOME", "")).resolve() if os.environ.get("HOME") else None
+    if home and home.is_dir() and str(home) != ws:
+        wrapped += ["--bind", str(home), str(home)]
+    wrapped += ["--tmpfs", "/tmp", "--unshare-pid", "--proc", "/proc", "--dev", "/dev"]
+    return wrapped + cmd
 
 
 def run_preflight(workspace: Path, deny_paths: list[str], *, harness: str, store_dir: Path) -> None:
@@ -92,16 +173,7 @@ def run_preflight(workspace: Path, deny_paths: list[str], *, harness: str, store
             cmd = sandbox.wrap([sys.executable, str(preflight), *deny_paths])
             subprocess.run(cmd, cwd=workspace, env=sandbox.env(), check=True)
         else:
-            bwrap = shutil.which("bwrap")
-            if bwrap:
-                cmd = [
-                    bwrap, "--ro-bind", "/", "/",
-                    "--bind", str(workspace), str(workspace),
-                    "--unshare-pid", "--proc", "/proc", "--dev", "/dev",
-                    sys.executable, str(preflight), *deny_paths,
-                ]
-            else:
-                cmd = [sys.executable, str(preflight), *deny_paths]
+            cmd = _wrap_bwrap([sys.executable, str(preflight), *deny_paths], workspace)
             subprocess.run(cmd, cwd=workspace, check=True)
     finally:
         preflight.unlink(missing_ok=True)
@@ -141,10 +213,12 @@ def parse_claude_code_output(stdout: str, stderr: str, returncode: int) -> Harne
         "num_turns": int(data.get("num_turns", 0) or 0),
     }
     text = str(data.get("result") or stdout.strip() or stderr.strip())
-    is_error = bool(data.get("is_error")) or returncode != 0
     subtype = data.get("subtype")
+    is_error = bool(data.get("is_error")) or returncode != 0
     if is_error:
         status = f"error({subtype or returncode})"
+    elif subtype and subtype != "success":
+        status = str(subtype)
     else:
         status = "completed"
     return HarnessResult(status=status, usage=usage, text=text)
@@ -155,6 +229,10 @@ def parse_codex_output(stdout: str, stderr: str, returncode: int, model: str = "
     in_tok = out_tok = cached_tok = 0
     explicit_cost: float | None = None
     messages: list[str] = []
+    event_error: str | None = None
+    saw_turn_completed = False
+    fallback_usage: tuple[int, int, int, float | None] | None = None
+
     for line in stdout.splitlines():
         line = line.strip()
         if not line:
@@ -165,25 +243,40 @@ def parse_codex_output(stdout: str, stderr: str, returncode: int, model: str = "
             continue
         if not isinstance(ev, dict):
             continue
+        ev_type = ev.get("type")
+        if ev_type in ("error", "turn.failed"):
+            event_error = str(ev.get("message") or ev.get("error") or ev_type)
         u = ev.get("usage")
         if isinstance(u, dict):
-            in_tok += int(u.get("input_tokens", 0) or 0)
-            out_tok += int(u.get("output_tokens", 0) or 0)
-            cached_tok += int(u.get("cached_input_tokens", 0) or 0)
-            if u.get("total_cost_usd") is not None:
-                explicit_cost = float(u["total_cost_usd"])
+            p_in = int(u.get("input_tokens", 0) or 0)
+            p_out = int(u.get("output_tokens", 0) or 0)
+            p_ch = int(u.get("cached_input_tokens", 0) or 0)
+            c_usd = float(u["total_cost_usd"]) if u.get("total_cost_usd") is not None else None
+            if ev_type == "turn.completed":
+                saw_turn_completed = True
+                in_tok += p_in
+                out_tok += p_out
+                cached_tok += p_ch
+                if c_usd is not None:
+                    explicit_cost = (explicit_cost or 0.0) + c_usd
+            else:
+                fallback_usage = (p_in, p_out, p_ch, c_usd)
         item = ev.get("item") if isinstance(ev.get("item"), dict) else None
         if item and item.get("type") in ("agent_message", "message"):
             txt = item.get("text") or ""
             if isinstance(txt, str) and txt.strip():
                 messages.append(txt.strip())
-        elif ev.get("type") == "agent_message" and isinstance(ev.get("text"), str):
+        elif ev_type == "agent_message" and isinstance(ev.get("text"), str):
             messages.append(ev["text"].strip())
 
+    if not saw_turn_completed and fallback_usage is not None:
+        in_tok, out_tok, cached_tok, explicit_cost = fallback_usage
+
+    prices = _price_tuple(model)
     if explicit_cost is not None:
         cost = explicit_cost
-    elif model in FALLBACK_PRICES:
-        p_in, p_cached, p_out = FALLBACK_PRICES[model]
+    elif prices is not None:
+        p_in, p_cached, p_out = prices
         uncached = max(0, in_tok - cached_tok)
         cost = (uncached * p_in + cached_tok * p_cached + out_tok * p_out) / 1_000_000.0
     else:
@@ -195,30 +288,32 @@ def parse_codex_output(stdout: str, stderr: str, returncode: int, model: str = "
         "total_cached_tokens": cached_tok,
         "total_cost_usd": round(cost, 6),
     }
-    text = messages[-1] if messages else (stdout.strip() or stderr.strip())
-    status = "completed" if returncode == 0 else f"error({returncode})"
+    text = messages[-1] if messages else (event_error or stdout.strip() or stderr.strip())
+    if returncode != 0:
+        status = f"error({returncode})"
+    elif event_error:
+        status = f"error({event_error[:40]})"
+    else:
+        status = "completed"
     return HarnessResult(status=status, usage=usage, text=text)
 
 
 def parse_gemini_cli_output(stdout: str, stderr: str, returncode: int, model: str = "") -> HarnessResult:
     """Parse `gemini --output-format json` stdout into a normalized HarnessResult."""
-    data = None
-    # Gemini CLI may emit non-JSON log lines before the final JSON payload.
-    try:
-        obj = json.loads(stdout)
-        if isinstance(obj, dict):
-            data = obj
-    except json.JSONDecodeError:
-        brace = stdout.find("{")
-        if brace != -1:
-            try:
-                obj = json.loads(stdout[brace:])
-                if isinstance(obj, dict):
-                    data = obj
-            except json.JSONDecodeError:
-                pass
-    if data is None:
-        data = {}
+    decoder = json.JSONDecoder()
+    data: dict = {}
+    pos = 0
+    while True:
+        idx = stdout.find("{", pos)
+        if idx == -1:
+            break
+        try:
+            obj, end = decoder.raw_decode(stdout, idx)
+            if isinstance(obj, dict) and ("response" in obj or "stats" in obj or "error" in obj):
+                data = obj
+            pos = end
+        except json.JSONDecodeError:
+            pos = idx + 1
 
     in_tok = out_tok = cached_tok = thought_tok = 0
     cost = 0.0
@@ -226,17 +321,17 @@ def parse_gemini_cli_output(stdout: str, stderr: str, returncode: int, model: st
     if isinstance(models_stats, dict):
         for m_name, m_info in models_stats.items():
             toks = (m_info.get("tokens") or {}) if isinstance(m_info, dict) else {}
-            p = int(toks.get("prompt", 0) or 0)
-            c = int(toks.get("candidates", 0) or 0)
+            p = int(toks.get("prompt") or toks.get("input") or 0)
+            c = int(toks.get("candidates") or toks.get("output") or 0)
             ch = int(toks.get("cached", 0) or 0)
             th = int(toks.get("thoughts", 0) or 0)
             in_tok += p
             out_tok += c
             cached_tok += ch
             thought_tok += th
-            price_key = m_name if m_name in FALLBACK_PRICES else model
-            if price_key in FALLBACK_PRICES:
-                p_in, p_cached, p_out = FALLBACK_PRICES[price_key]
+            prices = _price_tuple(m_name) or _price_tuple(model)
+            if prices is not None:
+                p_in, p_cached, p_out = prices
                 uncached = max(0, p - ch)
                 cost += (uncached * p_in + ch * p_cached + (c + th) * p_out) / 1_000_000.0
 
@@ -319,7 +414,7 @@ def _run_claude_code(
     binary = shutil.which("claude")
     if not binary:
         raise RuntimeError("claude-code harness requested but `claude` CLI is not on PATH")
-    cmd = [
+    cmd = _wrap_bwrap([
         binary,
         "-p", prompt,
         "--output-format", "json",
@@ -327,9 +422,8 @@ def _run_claude_code(
         "--max-turns", str(max_turns),
         "--max-budget-usd", f"{max_cost_usd:.2f}",
         "--append-system-prompt", system_prompt,
-    ]
-    if model:
-        cmd += ["--model", model]
+        *(["--model", model] if model else []),
+    ], workspace)
     env = dict(os.environ, ANTHROPIC_API_KEY=api_key)
     try:
         proc = subprocess.run(
@@ -359,19 +453,20 @@ def _run_codex(
     if not binary:
         raise RuntimeError("codex harness requested but `codex` CLI is not on PATH")
     full_prompt = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
-    cmd = [
+    # Outer bwrap + laundryactor + iptables provide OS/network isolation; bypass Codex's
+    # inner Linux sandbox so nested bwrap doesn't fail and 127.0.0.1:8765 stays reachable.
+    cmd = _wrap_bwrap([
         binary, "exec",
         "--json",
-        "--full-auto",
+        "--dangerously-bypass-approvals-and-sandbox",
         "--skip-git-repo-check",
         "-C", str(workspace),
-    ]
-    if model:
-        cmd += ["--model", model]
-    if reasoning_effort:
-        cmd += ["-c", f'model_reasoning_effort="{reasoning_effort}"']
-    cmd.append(full_prompt)
-    env = dict(os.environ, OPENAI_API_KEY=api_key)
+        *(["--model", model] if model else []),
+        *(["-c", f'model_reasoning_effort="{reasoning_effort}"'] if reasoning_effort else []),
+        "--",
+        full_prompt,
+    ], workspace)
+    env = dict(os.environ, CODEX_API_KEY=api_key, OPENAI_API_KEY=api_key)
     try:
         proc = subprocess.run(
             cmd, cwd=workspace, env=env, capture_output=True, text=True,
@@ -399,14 +494,13 @@ def _run_gemini_cli(
     if not binary:
         raise RuntimeError("gemini-cli harness requested but `gemini` CLI is not on PATH")
     full_prompt = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
-    cmd = [
+    cmd = _wrap_bwrap([
         binary,
         "--output-format", "json",
         "--yolo",
-    ]
-    if model:
-        cmd += ["--model", model]
-    cmd += ["-p", full_prompt]
+        *(["--model", model] if model else []),
+        "-p", full_prompt,
+    ], workspace)
     env = dict(os.environ, GEMINI_API_KEY=api_key)
     try:
         proc = subprocess.run(
@@ -436,7 +530,10 @@ def _run_custom(
 ) -> HarnessResult:
     if not custom_cmd.strip():
         raise RuntimeError("custom harness requires LAUNDRY_HARNESS_CMD (--harness-cmd)")
-    with tempfile.NamedTemporaryFile("w", suffix=".txt", delete=False, encoding="utf-8") as fh:
+    # Put prompt file inside workspace/scratch so bwrap can read it cleanly.
+    scratch = workspace / "scratch"
+    scratch.mkdir(exist_ok=True)
+    with tempfile.NamedTemporaryFile("w", dir=scratch, suffix=".prompt.txt", delete=False, encoding="utf-8") as fh:
         fh.write(f"{system_prompt}\n\n{prompt}" if system_prompt else prompt)
         prompt_file = Path(fh.name)
     try:
@@ -447,7 +544,7 @@ def _run_custom(
             max_cost_usd=f"{max_cost_usd:.2f}",
             max_turns=str(max_turns),
         )
-        cmd = shlex.split(formatted)
+        cmd = _wrap_bwrap(shlex.split(formatted), workspace)
         env = dict(os.environ)
         env[api_key_env_name("custom", model)] = api_key
         proc = subprocess.run(
@@ -460,8 +557,10 @@ def _run_custom(
             usage={"total_cost_usd": 0.0},
             text=(proc.stdout.strip() or proc.stderr.strip()),
         )
-    except subprocess.TimeoutExpired:
-        return HarnessResult(status="timeout", usage={"total_cost_usd": 0.0}, text="")
+    except subprocess.TimeoutExpired as exc:
+        out = exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        err = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        return HarnessResult(status="timeout", usage={"total_cost_usd": 0.0}, text=(out.strip() or err.strip()))
     finally:
         prompt_file.unlink(missing_ok=True)
 
