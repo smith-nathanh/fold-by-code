@@ -58,6 +58,9 @@ else
   elif [[ "$harness" == codex ]] && ! command -v codex >/dev/null 2>&1; then
     command -v npm >/dev/null 2>&1 || { sudo apt-get update -qq; sudo apt-get install -y nodejs npm; }
     sudo npm install -g @openai/codex
+  elif [[ "$harness" == gemini-cli ]] && ! command -v gemini >/dev/null 2>&1; then
+    command -v npm >/dev/null 2>&1 || { sudo apt-get update -qq; sudo apt-get install -y nodejs npm; }
+    sudo npm install -g @google/gemini-cli
   fi
 fi
 sudo chown -R laundryactor:laundryactor "$actor_dir"

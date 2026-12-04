@@ -4,6 +4,7 @@ Supports:
   - rho-agent   (default, Anthropic/OpenAI via rho_agent SDK + bwrap sandbox)
   - claude-code (Anthropic Claude Code CLI: `claude -p ... --output-format json`)
   - codex       (OpenAI Codex CLI: `codex exec --json --full-auto ...`)
+  - gemini-cli  (Google Gemini CLI: `gemini --output-format json --yolo -p ...`)
   - custom      (arbitrary CLI template via LAUNDRY_HARNESS_CMD)
 """
 from __future__ import annotations
@@ -20,13 +21,14 @@ import sys
 import tempfile
 
 
-SUPPORTED_HARNESSES = ("rho-agent", "claude-code", "codex", "custom")
+SUPPORTED_HARNESSES = ("rho-agent", "claude-code", "codex", "gemini-cli", "custom")
 
 # USD per million tokens: (input, cached_input, output) for fallback pricing
 # when a CLI reports token counts without a precomputed total_cost_usd.
 FALLBACK_PRICES = {
     "gpt-6.2-sol": (2.0, 0.1, 10.0),
     "gpt-6.2-astra": (8.0, 0.4, 40.0),
+    "gemini-4-neon": (3.0, 0.15, 15.0),
 }
 
 PREFLIGHT = """
@@ -68,7 +70,13 @@ def api_key_env_name(harness: str, model: str) -> str:
         return "ANTHROPIC_API_KEY"
     if harness == "codex":
         return "OPENAI_API_KEY"
-    return "ANTHROPIC_API_KEY" if model.startswith("claude-") else "OPENAI_API_KEY"
+    if harness == "gemini-cli":
+        return "GEMINI_API_KEY"
+    if model.startswith("claude-"):
+        return "ANTHROPIC_API_KEY"
+    if model.startswith("gemini-"):
+        return "GEMINI_API_KEY"
+    return "OPENAI_API_KEY"
 
 
 def run_preflight(workspace: Path, deny_paths: list[str], *, harness: str, store_dir: Path) -> None:
@@ -189,6 +197,59 @@ def parse_codex_output(stdout: str, stderr: str, returncode: int, model: str = "
     }
     text = messages[-1] if messages else (stdout.strip() or stderr.strip())
     status = "completed" if returncode == 0 else f"error({returncode})"
+    return HarnessResult(status=status, usage=usage, text=text)
+
+
+def parse_gemini_cli_output(stdout: str, stderr: str, returncode: int, model: str = "") -> HarnessResult:
+    """Parse `gemini --output-format json` stdout into a normalized HarnessResult."""
+    data = None
+    # Gemini CLI may emit non-JSON log lines before the final JSON payload.
+    try:
+        obj = json.loads(stdout)
+        if isinstance(obj, dict):
+            data = obj
+    except json.JSONDecodeError:
+        brace = stdout.find("{")
+        if brace != -1:
+            try:
+                obj = json.loads(stdout[brace:])
+                if isinstance(obj, dict):
+                    data = obj
+            except json.JSONDecodeError:
+                pass
+    if data is None:
+        data = {}
+
+    in_tok = out_tok = cached_tok = thought_tok = 0
+    cost = 0.0
+    models_stats = ((data.get("stats") or {}).get("models") or {})
+    if isinstance(models_stats, dict):
+        for m_name, m_info in models_stats.items():
+            toks = (m_info.get("tokens") or {}) if isinstance(m_info, dict) else {}
+            p = int(toks.get("prompt", 0) or 0)
+            c = int(toks.get("candidates", 0) or 0)
+            ch = int(toks.get("cached", 0) or 0)
+            th = int(toks.get("thoughts", 0) or 0)
+            in_tok += p
+            out_tok += c
+            cached_tok += ch
+            thought_tok += th
+            price_key = m_name if m_name in FALLBACK_PRICES else model
+            if price_key in FALLBACK_PRICES:
+                p_in, p_cached, p_out = FALLBACK_PRICES[price_key]
+                uncached = max(0, p - ch)
+                cost += (uncached * p_in + ch * p_cached + (c + th) * p_out) / 1_000_000.0
+
+    usage = {
+        "total_input_tokens": in_tok,
+        "total_output_tokens": out_tok,
+        "total_cached_tokens": cached_tok,
+        "total_reasoning_tokens": thought_tok,
+        "total_cost_usd": round(cost, 6),
+    }
+    text = str(data.get("response") or stdout.strip() or stderr.strip())
+    has_err = bool(data.get("error")) or returncode != 0
+    status = f"error({returncode})" if has_err else "completed"
     return HarnessResult(status=status, usage=usage, text=text)
 
 
@@ -325,6 +386,42 @@ def _run_codex(
         return parsed
 
 
+def _run_gemini_cli(
+    *,
+    prompt: str,
+    system_prompt: str,
+    workspace: Path,
+    model: str,
+    api_key: str,
+    max_wall_seconds: float,
+) -> HarnessResult:
+    binary = shutil.which("gemini")
+    if not binary:
+        raise RuntimeError("gemini-cli harness requested but `gemini` CLI is not on PATH")
+    full_prompt = f"{system_prompt}\n\n{prompt}" if system_prompt else prompt
+    cmd = [
+        binary,
+        "--output-format", "json",
+        "--yolo",
+    ]
+    if model:
+        cmd += ["--model", model]
+    cmd += ["-p", full_prompt]
+    env = dict(os.environ, GEMINI_API_KEY=api_key)
+    try:
+        proc = subprocess.run(
+            cmd, cwd=workspace, env=env, capture_output=True, text=True,
+            timeout=max(30.0, max_wall_seconds),
+        )
+        return parse_gemini_cli_output(proc.stdout, proc.stderr, proc.returncode, model=model)
+    except subprocess.TimeoutExpired as exc:
+        out = exc.stdout.decode(errors="replace") if isinstance(exc.stdout, bytes) else (exc.stdout or "")
+        err = exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else (exc.stderr or "")
+        parsed = parse_gemini_cli_output(out, err, 124, model=model)
+        parsed.status = "timeout"
+        return parsed
+
+
 def _run_custom(
     *,
     custom_cmd: str,
@@ -420,6 +517,16 @@ async def run_harness(
             model=model,
             api_key=api_key,
             reasoning_effort=reasoning_effort,
+            max_wall_seconds=max_wall_seconds,
+        )
+    if harness == "gemini-cli":
+        return await asyncio.to_thread(
+            _run_gemini_cli,
+            prompt=prompt,
+            system_prompt=system_prompt,
+            workspace=workspace,
+            model=model,
+            api_key=api_key,
             max_wall_seconds=max_wall_seconds,
         )
     if harness == "custom":

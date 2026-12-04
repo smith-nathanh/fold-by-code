@@ -18,6 +18,7 @@ from foldkit.harnesses import (
     api_key_env_name,
     parse_claude_code_output,
     parse_codex_output,
+    parse_gemini_cli_output,
     run_harness,
 )
 from foldkit.video import encode_episode_frames
@@ -156,8 +157,10 @@ class HarnessesTest(unittest.TestCase):
     def test_api_key_env_name_selection(self):
         self.assertEqual(api_key_env_name("claude-code", "any"), "ANTHROPIC_API_KEY")
         self.assertEqual(api_key_env_name("codex", "any"), "OPENAI_API_KEY")
+        self.assertEqual(api_key_env_name("gemini-cli", "any"), "GEMINI_API_KEY")
         self.assertEqual(api_key_env_name("rho-agent", "claude-fable-5-2"), "ANTHROPIC_API_KEY")
         self.assertEqual(api_key_env_name("rho-agent", "gpt-6.2-sol"), "OPENAI_API_KEY")
+        self.assertEqual(api_key_env_name("custom", "gemini-4-neon"), "GEMINI_API_KEY")
 
     def test_parse_claude_code_output(self):
         stdout = json.dumps({
@@ -187,6 +190,30 @@ class HarnessesTest(unittest.TestCase):
         self.assertEqual(res.text, "Done folding.")
         # 500k uncached * $2/M + 500k cached * $0.1/M + 100k out * $10/M = $1.00 + $0.05 + $1.00 = $2.05
         self.assertAlmostEqual(res.usage["total_cost_usd"], 2.05, places=4)
+
+    def test_parse_gemini_cli_output_with_neon_pricing(self):
+        stdout = "Loaded cached credentials.\n" + json.dumps({
+            "response": "All 4 garment categories folded.",
+            "stats": {
+                "models": {
+                    "gemini-4-neon": {
+                        "tokens": {
+                            "prompt": 1_000_000,
+                            "cached": 500_000,
+                            "candidates": 50_000,
+                            "thoughts": 50_000,
+                        }
+                    }
+                }
+            },
+            "error": None,
+        })
+        res = parse_gemini_cli_output(stdout, "", 0, model="gemini-4-neon")
+        self.assertEqual(res.status, "completed")
+        self.assertEqual(res.text, "All 4 garment categories folded.")
+        self.assertEqual(res.usage["total_reasoning_tokens"], 50_000)
+        # 500k uncached * $3/M + 500k cached * $0.15/M + 100k (cand+thoughts) * $15/M = $1.50 + $0.075 + $1.50 = $3.075
+        self.assertAlmostEqual(res.usage["total_cost_usd"], 3.075, places=4)
 
     def test_run_custom_harness(self):
         with TemporaryDirectory() as tmpdir:

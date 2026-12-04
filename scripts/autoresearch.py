@@ -94,7 +94,7 @@ def main():
     parser.add_argument("--dev-split", type=Path, required=True, help="path to splits/dev.json")
     parser.add_argument("--eval-module", default="work.fold")
     parser.add_argument("--harness", default="rho-agent",
-                        choices=["rho-agent", "claude-code", "codex", "custom"])
+                        choices=["rho-agent", "claude-code", "codex", "gemini-cli", "custom"])
     parser.add_argument("--harness-cmd", default="")
     parser.add_argument("--model", default="claude-fable-5-2")
     parser.add_argument("--reasoning-effort", default="medium", choices=["low", "medium", "high"])

@@ -80,7 +80,7 @@ def main():
     parser.add_argument("--max-attempts-per-start", type=int, default=3,
                         help="max attempts on one start before advancing when --starts is used")
     parser.add_argument("--harness", default="rho-agent",
-                        choices=["rho-agent", "claude-code", "codex", "custom"],
+                        choices=["rho-agent", "claude-code", "codex", "gemini-cli", "custom"],
                         help="coding-agent harness to drive the practice session")
     parser.add_argument("--harness-cmd", default="",
                         help="command template for --harness custom (supports {prompt_file}, {workspace}, {model})")
@@ -142,8 +142,14 @@ def main():
             key_name = "ANTHROPIC_API_KEY"
         elif args.harness == "codex":
             key_name = "OPENAI_API_KEY"
+        elif args.harness == "gemini-cli":
+            key_name = "GEMINI_API_KEY"
+        elif args.model.startswith("claude-"):
+            key_name = "ANTHROPIC_API_KEY"
+        elif args.model.startswith("gemini-"):
+            key_name = "GEMINI_API_KEY"
         else:
-            key_name = "ANTHROPIC_API_KEY" if args.model.startswith("claude-") else "OPENAI_API_KEY"
+            key_name = "OPENAI_API_KEY"
         key = _load_api_key(key_name, args.env_file, repo)
     with tempfile.TemporaryDirectory() as tmp:
         stage = Path(tmp) / "stage"
