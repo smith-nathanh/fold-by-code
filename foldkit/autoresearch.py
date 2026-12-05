@@ -5,6 +5,7 @@ import json
 from pathlib import Path
 
 from .eval_suite import CATEGORIES
+from .harnesses import fatal_provider_error
 
 TSV_COLUMNS = (
     "round", "timestamp", "model", "target_category", "target_garment",
@@ -110,6 +111,31 @@ def extract_round_cost(practice_dir: Path) -> float:
             data = json.loads(file.read_text())
             total += float((data.get("usage") or {}).get("total_cost_usd", 0.0))
     return round(total, 4)
+
+
+def actor_failure(practice_dir: Path) -> str | None:
+    """Why a practice session must not be scored, or None if it ran normally.
+
+    A session that died on a billing/credential error, or errored before any
+    model call, leaves either nothing new or work cut off mid-experiment.
+    """
+    file = practice_dir / "agent-result.json"
+    if not file.is_file():
+        return "practice produced no agent-result.json"
+    data = json.loads(file.read_text())
+    status = str(data.get("status") or "")
+    if data.get("fatal_error"):
+        return f"fatal provider error: {data['fatal_error']}"
+    if not status.startswith("error"):
+        return None
+    fatal = fatal_provider_error(status, str(data.get("text") or ""))
+    if fatal:
+        return f"fatal provider error: {fatal}"
+    usage = data.get("usage") or {}
+    tokens = int(usage.get("total_input_tokens", 0) or 0) + int(usage.get("total_output_tokens", 0) or 0)
+    if tokens == 0 and int(usage.get("num_turns", 0) or 0) == 0:
+        return f"actor ended with status {status!r} and no recorded model usage"
+    return None
 
 
 def append_tsv(path: Path, row: dict) -> None:

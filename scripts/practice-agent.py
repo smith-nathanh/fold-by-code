@@ -9,6 +9,7 @@ import time
 from foldkit.harnesses import (
     SUPPORTED_HARNESSES,
     default_model_for_harness,
+    fatal_provider_error,
     run_harness,
     run_preflight,
     validate_harness_runtime,
@@ -171,9 +172,16 @@ async def main():
             allow_view_image=True,
             custom_cmd=custom_cmd,
         )
-        (workspace.parent / "agent-result.json").write_text(json.dumps(
-            dict(harness=harness, status=result.status, usage=result.usage, text=result.text), indent=2))
+        # A billing or credential failure ends the round: nothing after it can
+        # reach the model, and the work it leaves is cut off mid-experiment.
+        fatal = fatal_provider_error(result.status, result.text) if result.status.startswith("error") else None
+        record = dict(harness=harness, status=result.status, usage=result.usage, text=result.text)
+        if fatal:
+            record["fatal_error"] = fatal
+        (workspace.parent / "agent-result.json").write_text(json.dumps(record, indent=2))
         print("Actor ended:", result.status, "usage:", result.usage, flush=True)
+        if fatal:
+            print("Actor hit a fatal provider error; skipping consolidation:", fatal, flush=True)
 
         # Fail fast if a third-party CLI errored immediately at startup/auth before
         # doing any work, so autoresearch does not waste a full Dev eval.
@@ -181,7 +189,7 @@ async def main():
             int((result.usage or {}).get("total_input_tokens", 0) or 0)
             + int((result.usage or {}).get("total_output_tokens", 0) or 0)
         )
-        if result.status.startswith("error(") and total_tokens == 0 and int((result.usage or {}).get("num_turns", 0) or 0) == 0:
+        if result.status.startswith("error") and total_tokens == 0 and int((result.usage or {}).get("num_turns", 0) or 0) == 0:
             raise SystemExit(f"Actor harness failed before executing any turns: {result.status}: {result.text[:400]}")
 
         # Post-episode consolidation: run a short CPU-only wrap-up turn to tidy
@@ -189,7 +197,7 @@ async def main():
         spent = float((result.usage or {}).get("total_cost_usd", 0.0))
         remaining_cost = MAX_COST_USD - spent
         remaining_wall = deadline - time.time()
-        if will_consolidate and remaining_cost >= 0.25 and remaining_wall >= 180:
+        if will_consolidate and not fatal and remaining_cost >= 0.25 and remaining_wall >= 180:
             summary = (result.text or "").strip()
             if len(summary) > 4000:
                 summary = summary[:4000] + "\n...[truncated]"

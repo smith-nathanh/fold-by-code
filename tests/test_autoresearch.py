@@ -4,6 +4,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from foldkit.autoresearch import (
+    actor_failure,
     TSV_COLUMNS,
     append_tsv,
     extract_round_cost,
@@ -146,3 +147,43 @@ class AutoresearchLogicTest(unittest.TestCase):
             self.assertEqual(lines[0].split("\t"), list(TSV_COLUMNS))
             self.assertEqual(lines[1].split("\t")[0], "0")
             self.assertEqual(lines[1].split("\t")[-2], "BASELINE")
+
+class ActorFailureTest(unittest.TestCase):
+    def _result(self, root, **fields):
+        Path(root, "agent-result.json").write_text(json.dumps(fields))
+        return actor_failure(Path(root))
+
+    def test_normal_and_capped_sessions_are_scored(self):
+        with TemporaryDirectory() as tmp:
+            self.assertIsNone(self._result(tmp, status="completed", usage={"total_input_tokens": 9}, text="done"))
+            self.assertIsNone(self._result(tmp, status="timeout", usage={}, text=""))
+            # An error after real work with no provider cause keeps the old behaviour.
+            self.assertIsNone(self._result(
+                tmp, status="error(error_max_turns)", usage={"total_input_tokens": 5, "num_turns": 3}, text="ran out"))
+
+    def test_billing_errors_and_empty_sessions_abort_the_round(self):
+        from foldkit.harnesses import fatal_provider_error, recover_rho_session
+        billing = "You have no credits remaining. Add credits to continue using the API."
+        self.assertIsNotNone(fatal_provider_error("error", billing))
+        self.assertIsNone(fatal_provider_error("completed", "folded three of four categories"))
+        with TemporaryDirectory() as tmp:
+            self.assertIn("no agent-result", actor_failure(Path(tmp)))
+            self.assertIn("fatal provider", self._result(tmp, status="error", usage={}, text="", fatal_error=billing))
+            self.assertIn("fatal provider", self._result(
+                tmp, status="error", usage={"total_input_tokens": 11988414, "total_cost_usd": 8.35}, text=billing))
+            # Shape rho-agent wrote before usage recovery: error, nothing recorded.
+            self.assertIn("no recorded model usage", self._result(tmp, status="error", usage={}, text=""))
+
+            session = Path(tmp, "67221f27")
+            session.mkdir()
+            (session / "meta.json").write_text(json.dumps(
+                {"status": "error", "input_tokens": 100, "output_tokens": 7, "cost_usd": 8.3528}))
+            (session / "trace.jsonl").write_text(
+                json.dumps({"type": "llm_end", "cost_usd": 0.1}) + "\n"
+                + json.dumps({"type": "llm_error", "kind": "transient", "error": billing}) + "\n"
+                + "not json \"llm_error\"\n")
+            usage, error = recover_rho_session(session)
+            self.assertEqual(usage["total_input_tokens"], 100)
+            self.assertAlmostEqual(usage["total_cost_usd"], 8.3528)
+            self.assertEqual(error, billing)
+            self.assertEqual(recover_rho_session(Path(tmp, "missing")), ({}, ""))

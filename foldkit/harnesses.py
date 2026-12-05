@@ -75,6 +75,63 @@ class HarnessResult:
     text: str
 
 
+# Provider failures that no retry inside the session can fix. A session that
+# ends on one of these is an aborted run, not a finished candidate.
+FATAL_PROVIDER_PATTERNS = (
+    "no credits remaining",
+    "insufficient_quota",
+    "exceeded your current quota",
+    "credit balance is too low",
+    "billing_not_active",
+    "invalid_api_key",
+    "invalid api key",
+    "incorrect api key",
+    "authentication_error",
+    "account_deactivated",
+)
+
+
+def fatal_provider_error(*texts: str) -> str | None:
+    """Return the first text that carries a billing or credential failure."""
+    for text in texts:
+        low = (text or "").lower()
+        if any(pat in low for pat in FATAL_PROVIDER_PATTERNS):
+            return " ".join(text.split())[:300]
+    return None
+
+
+def recover_rho_session(session_dir: Path) -> tuple[dict, str]:
+    """Usage and last LLM error of a rho-agent session, read from its own files.
+
+    rho-agent returns empty usage and text when a session ends in an error, but
+    the session directory still holds the spend (meta.json) and the provider's
+    message (trace.jsonl).
+    """
+    usage: dict = {}
+    error = ""
+    try:
+        meta = json.loads((session_dir / "meta.json").read_text())
+        usage = {
+            "total_input_tokens": int(meta.get("input_tokens", 0) or 0),
+            "total_output_tokens": int(meta.get("output_tokens", 0) or 0),
+            "total_cost_usd": float(meta.get("cost_usd", 0.0) or 0.0),
+        }
+    except (OSError, ValueError):
+        pass
+    try:
+        with (session_dir / "trace.jsonl").open(encoding="utf-8") as fh:
+            for line in fh:
+                if '"llm_error"' not in line:
+                    continue
+                try:
+                    error = str(json.loads(line).get("error") or error)
+                except ValueError:
+                    continue
+    except OSError:
+        pass
+    return usage, error
+
+
 def default_model_for_harness(harness: str) -> str:
     return DEFAULT_MODELS.get(harness, "gpt-6.2-sol")
 
@@ -392,12 +449,20 @@ async def _run_rho_agent(
         compact_at_tokens=240_000,
     )
     os.environ["RHO_AGENT_API_KEY"] = api_key
+    known = {p.name for p in store_dir.iterdir()}
     try:
         session = SessionStore(store_dir).create_session(Agent(cfg))
     finally:
         os.environ.pop("RHO_AGENT_API_KEY", None)
     res = await session.run(prompt, max_turns=max_turns)
-    return HarnessResult(status=res.status, usage=res.usage or {}, text=res.text or "")
+    usage, text = res.usage or {}, res.text or ""
+    if str(res.status).startswith("error"):
+        created = [p for p in store_dir.iterdir() if p.is_dir() and p.name not in known]
+        if len(created) == 1:
+            seen_usage, seen_error = recover_rho_session(created[0])
+            usage = usage or seen_usage
+            text = text or seen_error
+    return HarnessResult(status=res.status, usage=usage, text=text)
 
 
 def _run_claude_code(

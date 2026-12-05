@@ -24,6 +24,7 @@ REPO = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(REPO))
 
 from foldkit.autoresearch import (
+    actor_failure,
     append_tsv,
     extract_round_cost,
     format_cat_cell,
@@ -206,6 +207,13 @@ def main():
 
         pending = state.get("pending_eval")
         if pending and pending.get("round") == round_idx and Path(pending["practice_dir"]).is_dir():
+            failure = actor_failure(Path(pending["practice_dir"]))
+            if failure:
+                # Its spend is already in total_cost_usd; practise this round again.
+                print(f"Round {round_idx}: dropping pending practice {pending['practice_dir']} ({failure}).", flush=True)
+                pending = state["pending_eval"] = None
+                state_path.write_text(json.dumps(state, indent=2))
+        if pending and pending.get("round") == round_idx and Path(pending["practice_dir"]).is_dir():
             practice_dir = Path(pending["practice_dir"])
             candidate_work = practice_dir / "work"
             round_cost = float(pending.get("round_cost", 0.0))
@@ -283,6 +291,16 @@ def main():
             candidate_work = practice_dir / "work"
             round_cost = extract_round_cost(practice_dir)
             state["total_cost_usd"] = round(state["total_cost_usd"] + round_cost, 4)
+            failure = actor_failure(practice_dir)
+            if failure:
+                # Never score a session the provider cut off: record the spend,
+                # leave the round open, and stop so the cause can be fixed.
+                state["pending_eval"] = None
+                state_path.write_text(json.dumps(state, indent=2))
+                raise SystemExit(
+                    f"Round {round_idx} aborted before Dev eval: {failure}. "
+                    f"Spend ${round_cost:.2f} recorded; rerun to repeat this round."
+                )
             # Persist spend and pending candidate before launching Dev eval so an
             # interrupted Dev eval never loses spend accounting or re-runs practice.
             state["pending_eval"] = {
