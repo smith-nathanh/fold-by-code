@@ -80,6 +80,9 @@ def main():
                         help="varied per-episode random seeds for --garment (full workspace pose distribution)")
     parser.add_argument("--train-split", type=Path,
                         help="JSON train split (splits/train.json) for agent-driven multi-garment switching")
+    parser.add_argument("--demos", type=Path,
+                        help="demonstrations for the --train-split garments (scripts/extract-demos.py --pool), "
+                             "replayable by the actor in practice")
     parser.add_argument("--seed-base", type=int, default=100,
                         help="starting practice seed for --train-split (stays within seed_base..seed_base+799)")
     parser.add_argument("--episodes", type=int, default=None,
@@ -96,8 +99,11 @@ def main():
     parser.add_argument("--model", default=None,
                         help="model name (defaults per harness: claude-fable-5-2, gpt-6.2-sol, gemini-4-neon)")
     parser.add_argument("--reasoning-effort", default="medium", choices=["low", "medium", "high"])
+    parser.add_argument("--consolidate", action="store_true",
+                        help="also run the LLM consolidation turn after the scripted hand-over "
+                             "(off by default; it costs model spend)")
     parser.add_argument("--no-consolidate", action="store_true",
-                        help="skip the post-episode work/ consolidation turn")
+                        help="deprecated no-op: consolidation is already off unless --consolidate is given")
     parser.add_argument("--env-file", type=Path, default=None,
                         help="path to .env holding OPENAI_API_KEY / ANTHROPIC_API_KEY "
                              "(defaults to env var, repo .env, then ~/proj/rho-agent/.env)")
@@ -117,7 +123,7 @@ def main():
         poses = [entry["pose"] for entry in json.loads(args.starts.read_text())]
     if args.eval_agent:
         args.episodes = 1
-        args.no_consolidate = True
+        args.consolidate = False
     if args.episodes is None:
         if args.train_split:
             args.episodes = 32
@@ -137,6 +143,8 @@ def main():
         parser.error("--eval-suite requires --eval-module")
     if (args.eval_module or args.eval_suite) and not args.prior_work:
         parser.error("--eval-module/--eval-suite requires --prior-work")
+    if args.demos and not (args.train_split and args.demos.is_file()):
+        parser.error("--demos needs --train-split and an existing file")
     if args.dev_report and not args.dev_report.is_file():
         parser.error(f"{args.dev_report} is not a file")
     if args.train_split:
@@ -180,6 +188,8 @@ def main():
             shutil.copy(args.dev_report, stage / "dev-report.md")
         if args.train_split:
             shutil.copy(args.train_split, stage / "train-split.json")
+        if args.demos:
+            shutil.copy(args.demos, stage / "demos.json")
         eval_timeout = "240m"
         if args.eval_suite:
             raw_suite = json.loads(args.eval_suite.read_text())
@@ -209,10 +219,11 @@ def main():
                           "LAUNDRY_HARNESS_CMD": args.harness_cmd,
                           "LAUNDRY_MODEL": args.model,
                           "LAUNDRY_REASONING_EFFORT": args.reasoning_effort,
-                          "LAUNDRY_CONSOLIDATE": "0" if args.no_consolidate else "1",
+                          "LAUNDRY_CONSOLIDATE": "1" if args.consolidate and not args.no_consolidate else "0",
                           "LAUNDRY_EVAL_MODULE": args.eval_module or "",
                           "LAUNDRY_HAS_DEV_REPORT": "1" if args.dev_report else "0",
                           "LAUNDRY_PRACTICE_POOL": "1" if args.train_split else "0",
+                          "LAUNDRY_HAS_DEMOS": "1" if args.demos else "0",
                           "LAUNDRY_SEED_BASE": str(args.seed_base),
                           "LAUNDRY_EVAL_AGENT": "1" if args.eval_agent else "0",
                           "LAUNDRY_EVAL_TIMEOUT": eval_timeout,

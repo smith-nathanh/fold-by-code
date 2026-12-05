@@ -24,6 +24,20 @@ MAX_CHUNK = 300
 # No arm joint can pass 2.8 rad. A reading beyond this means the physics diverged.
 MAX_JOINT_READING = 4.0
 
+# The upstream scorer recomputes its conditions at reset and then on every 30th
+# step (29, 59, 89, ...); between those it repeats its last values. Measured on
+# every practice log up to 2026-12-04.
+SCORE_EVERY = 30
+
+# Keep one overhead frame per this many steps of the running episode, for the
+# actor's trial montage. They are frames the actor could have observed itself.
+TRAIL_EVERY = 60
+
+
+def scored_step(step):
+    """The step on which the scorer last computed the values seen at ``step``."""
+    return 0 if step < SCORE_EVERY - 1 else step - (step + 1) % SCORE_EVERY
+
 
 class Session:
     """One or more garment tasks/starts attempted over one or more episodes."""
@@ -32,10 +46,12 @@ class Session:
                  frames=None, frame_every=5, encode_video=False, poses=None,
                  choose_pose=False, max_attempts_per_start=3, tasks=None,
                  practice_pool=None, seed_base=100, reset_timeout=None,
-                 work_dir=None, work_user=None, verified_snapshots=None):
+                 work_dir=None, work_user=None, verified_snapshots=None,
+                 expose_checks=False, expose_effort=False, demos=None):
         if max_attempts_per_start <= 0:
             raise ValueError("max_attempts_per_start must be positive")
         self.practice_pool = None
+        self.demos = {}
         self.practice_cursors = {}
         self.practice_seed_base = int(seed_base)
         self.practice_seed_step = 0
@@ -53,6 +69,11 @@ class Session:
                 start_idx = 0
             self.practice_cursors[start_kind] = (start_idx + 1) % len(pool[start_kind])
             self.tasks = [self._make_practice_task(start_kind, start_idx)]
+            # Organizers' demonstrations for the practice garments, by category
+            # then pool position: [{"pose": [...], "actions": [[12], ...]}, ...].
+            for cat, by_garment in (demos or {}).items():
+                if cat in pool:
+                    self.demos[cat] = [list(by_garment.get(name) or []) for name in pool[cat]]
             self.poses = None
             self.varied_starts = True
         elif tasks is not None:
@@ -109,6 +130,16 @@ class Session:
         self.start_index = 0
         self.start_attempt = 0
         self.starts_folded = set()
+        # Practice-only: show the actor the scorer's per-condition flags and
+        # distances. Off for every evaluation, where work.fold must fold blind.
+        self.expose_checks = bool(expose_checks)
+        self.checks = None  # latest {"passed", "distances", "scored_step"} from the simulator
+        # Diagnosis only: joint torque is not in the official observation, so a
+        # library built on it could not run under the competition's evaluator.
+        self.expose_effort = bool(expose_effort)
+        self.trail = []  # sparse overhead frames of the current or last episode
+        self.history = []  # one public row per finished episode, for /actor/history
+        self.episode_digest = None  # work/ control-code digest last submitted this episode
         self.next_same_start = False
         self.steps = 0
         self.episode_ended = None  # why this episode stopped; None while it runs
@@ -116,9 +147,14 @@ class Session:
         self.ended = None  # why the whole session stopped
         self.start = monotonic()
 
-    def _make_practice_task(self, category, garment_index):
+    def _make_practice_task(self, category, garment_index, demo=None):
         pool = self.practice_pool[category]
         idx = int(garment_index) % len(pool)
+        if demo is not None:
+            # Lay the garment where the demonstration was recorded.
+            return {"garment": pool[idx], "kind": category, "seed": 0,
+                    "pose": list(self.demos[category][idx][demo]["pose"]),
+                    "garment_index": idx, "demo": demo}
         # Keep practice seeds strictly inside [seed_base, seed_base + 799] so
         # they stay disjoint from Dev (1000..1003) and Test (9000..9009).
         seed = self.practice_seed_base + (self.practice_seed_step % 800)
@@ -209,6 +245,21 @@ class Session:
             self.record(event="episode_end", episode=self.episode,
                         start_index=self.start_index, start_attempt=self.start_attempt,
                         reason=reason, targets_issued=self.steps)
+            row = {"episode": self.episode, "start_index": self.start_index,
+                   "start_attempt": self.start_attempt, "steps": self.steps, "reason": reason,
+                   "code": self.episode_digest[:10] if self.episode_digest else None}
+            if self.practice_pool is not None:
+                # Same labels the practice observation already shows; never the garment name.
+                cur = self.tasks[self.start_index]
+                row["category"] = cur["kind"]
+                row["garment_index"] = cur["garment_index"]
+                if cur.get("demo") is not None:
+                    row["demo"] = cur["demo"]
+            if self.expose_checks and self.checks is not None:
+                row["checks_passed"] = list(self.checks["passed"])
+            self.history.append(row)
+            self.episode_digest = None
+            self.checks = None
             self._schedule_video_encode(self.episode)
         elif session_over and self.episode_ended == "reset":
             # Surface simulator crashes/exits that happen mid-reset instead of
@@ -251,6 +302,18 @@ class Session:
                     return self.status()
                 waited = monotonic() - self.frame_at
                 return {**self.frame, "stall_seconds_left": round(self.timeout - waited, 1)}
+            if path == "/actor/history":
+                return {"episodes": [dict(row) for row in self.history]}
+            if path == "/actor/trail":
+                return {"frames": [dict(entry) for entry in self.trail]}
+            if path == "/actor/demo":
+                cat, idx, number = data.get("category"), data.get("garment_index"), data.get("demo", 0)
+                found = self.demos.get(cat) if isinstance(cat, str) else None
+                if (found is None or type(idx) is not int or type(number) is not int
+                        or not 0 <= idx < len(found) or not 0 <= number < len(found[idx])):
+                    raise ValueError("no such demonstration; spec()['demos'] lists how many each garment has")
+                return {"category": cat, "garment_index": idx, "demo": number,
+                        "actions": found[idx][number]["actions"]}
             if path == "/actor/spec":
                 spec = {"action_budget": self.budget, "episodes": self.episodes,
                         "starts": self._starts_total(), "varied_starts": self.varied_starts,
@@ -261,6 +324,10 @@ class Session:
                         "scene": self.scene}
                 if self.practice_pool is not None:
                     spec["practice_pool"] = {k: len(v) for k, v in self.practice_pool.items()}
+                    if self.demos:
+                        # Steps in each demonstration, by category then garment_index.
+                        spec["demos"] = {cat: [[len(d["actions"]) for d in found] for found in by_garment]
+                                         for cat, by_garment in self.demos.items()}
                 return spec
             if path == "/actor/reset":
                 if not self.actor_reset_allowed:
@@ -292,6 +359,18 @@ class Session:
                 category = data.get("category")
                 garment_index = data.get("garment_index")
                 pose = data.get("pose")
+                demo = data.get("demo")
+                if demo is not None:
+                    if self.practice_pool is None or same_start:
+                        raise ValueError("demo= needs a practice-pool session and cannot combine with same_start=True")
+                    demo_cat = self.tasks[self.start_index]["kind"] if category is None else str(category)
+                    demo_idx = (self.tasks[self.start_index]["garment_index"]
+                                if garment_index is None and category is None else garment_index)
+                    found = self.demos.get(demo_cat)
+                    if (found is None or type(demo_idx) is not int or type(demo) is not int
+                            or not 0 <= demo_idx < len(found) or not 0 <= demo < len(found[demo_idx])):
+                        raise ValueError("no such demonstration; spec()['demos'] lists how many each garment has")
+                    category, garment_index = demo_cat, demo_idx
                 if pose is not None:
                     if not self.choose_pose:
                         raise ValueError("this session does not let the actor place the garment")
@@ -313,9 +392,9 @@ class Session:
                             raise ValueError(
                                 f"garment_index must be an int in 0..{len(self.practice_pool[chosen_cat]) - 1}"
                             )
-                    self.next_practice_request = (chosen_cat, garment_index)
+                    self.next_practice_request = (chosen_cat, garment_index, demo)
                 elif self.practice_pool is not None and not same_start:
-                    self.next_practice_request = (self.tasks[self.start_index]["kind"], None)
+                    self.next_practice_request = (self.tasks[self.start_index]["kind"], None, None)
                 else:
                     self.next_practice_request = None
                 if same_start and self.varied_starts:
@@ -360,6 +439,7 @@ class Session:
                             read_as_user=self.work_user,
                         )
                         if digest:
+                            self.episode_digest = digest
                             self.record(event="work_verified", episode=self.episode,
                                         step=self.steps, digest=digest)
                     except Exception as exc:
@@ -450,6 +530,7 @@ class Session:
                         return {"shutdown": True}
                     self.episode += 1
                     self.steps = 0
+                    self.trail = []
                     self.episode_ended = None
                     self.last_observation = None
                     self.next_wanted = False
@@ -458,12 +539,14 @@ class Session:
                         if self.next_same_start:
                             self.start_attempt += 1
                         else:
-                            req_cat, req_idx = self.next_practice_request or (self.tasks[self.start_index]["kind"], None)
+                            req_cat, req_idx, req_demo = (self.next_practice_request
+                                                          or (self.tasks[self.start_index]["kind"], None, None))
                             pool = self.practice_pool[req_cat]
                             if req_idx is None:
                                 req_idx = self.practice_cursors[req_cat]
-                            self.practice_cursors[req_cat] = (req_idx + 1) % len(pool)
-                            self.tasks.append(self._make_practice_task(req_cat, req_idx))
+                            if req_demo is None:
+                                self.practice_cursors[req_cat] = (req_idx + 1) % len(pool)
+                            self.tasks.append(self._make_practice_task(req_cat, req_idx, req_demo))
                             self.start_index = len(self.tasks) - 1
                             self.start_attempt = 0
                         self._apply_task(self.start_index)
@@ -502,7 +585,14 @@ class Session:
                 seen = {name: data[key] for name, key in names.items() if key in data}
                 if seen:
                     self.record(event="progress", step=self.steps, **seen)
+                if "check_status" in seen and self.episode_ended is None:
+                    self.checks = {"passed": [bool(x) for x in seen["check_status"]],
+                                   "distances": [float(x) for x in seen.get("check_distances") or []],
+                                   "scored_step": (self.steps if path == "/update_check_status"
+                                                   else scored_step(self.steps))}
             if path == "/update_check_status":
+                if self.expose_checks and self.checks is not None and self.last_observation is not None:
+                    self.last_observation["fold_checks"] = self.checks
                 self.finish_episode("success")
                 return {}
             if path != "/infer":
@@ -533,12 +623,17 @@ class Session:
             snapshot = {
                 "step": self.steps,
                 "joints": joints,
-                "effort": data.get("joint_effort"),
                 "images": {name: data[f"observation.images.{name}_rgb"]
                            for name in ("top", "left", "right")},
                 "depth": data.get("top_depth"),
                 "wrist_cameras": data.get("wrist_cameras"),
             }
+            if self.expose_effort:
+                snapshot["effort"] = data.get("joint_effort")
+            if self.expose_checks and self.checks is not None:
+                snapshot["fold_checks"] = self.checks
+            if self.steps % TRAIL_EVERY == 0 and (not self.trail or self.trail[-1]["step"] != self.steps):
+                self.trail.append({"step": self.steps, "image": snapshot["images"]["top"]})
             self.last_observation = snapshot
             if self.steps >= self.budget:
                 self.finish_episode("budget")
@@ -560,6 +655,8 @@ class Session:
                     cur = self.tasks[self.start_index]
                     self.frame["practice_category"] = cur["kind"]
                     self.frame["practice_garment_index"] = cur["garment_index"]
+                    if cur.get("demo") is not None:
+                        self.frame["practice_demo"] = cur["demo"]
                 self.frame_at = monotonic()
                 self.changed.notify_all()
                 if not self.changed.wait_for(lambda: self.pending or self.episode_ended, self.timeout):
@@ -575,7 +672,8 @@ def server_for(session, port):
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            if self.path in ("/actor/observe", "/actor/submit", "/actor/spec", "/actor/reset"):
+            if self.path in ("/actor/observe", "/actor/submit", "/actor/spec", "/actor/reset", "/actor/history",
+                             "/actor/demo", "/actor/trail"):
                 route = self.path
             elif self.path.startswith(simulator_prefix + "/"):
                 route = self.path[len(simulator_prefix):]
@@ -635,6 +733,14 @@ def main():
                         help="optional OS user to read --work-dir via sudo -n -u")
     parser.add_argument("--verified-snapshots", type=Path,
                         help="evaluator directory storing verified work/ snapshots")
+    parser.add_argument("--expose-checks", action="store_true",
+                        help="practice only: add the scorer's per-condition flags and distances "
+                             "to actor observations and history (never use for evaluation)")
+    parser.add_argument("--expose-effort", action="store_true",
+                        help="diagnosis only: add joint motor torque, which the official observation lacks")
+    parser.add_argument("--demos", type=Path,
+                        help="practice only: JSON {kind: {garment: [{pose, actions}, ...]}} of the organizers' "
+                             "demonstrations for --practice-pool garments, replayable by the actor")
     parser.add_argument("--timeout", type=float, default=500,
                         help="seconds the simulator waits for the actor before the session ends")
     parser.add_argument("--pose", type=float, nargs="+", metavar="N",
@@ -696,7 +802,10 @@ def main():
                           max_attempts_per_start=args.max_attempts_per_start,
                           work_dir=args.work_dir,
                           work_user=args.work_user,
-                          verified_snapshots=args.verified_snapshots)
+                          verified_snapshots=args.verified_snapshots,
+                          expose_checks=args.expose_checks,
+                          expose_effort=args.expose_effort,
+                          demos=json.loads(args.demos.read_text()) if args.demos else None)
         with server_for(session, args.port) as server:
             url_file = args.log.with_suffix(args.log.suffix + ".sim-url")
             with url_file.open("x") as output:

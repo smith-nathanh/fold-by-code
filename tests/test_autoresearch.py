@@ -8,10 +8,8 @@ from foldkit.autoresearch import (
     TSV_COLUMNS,
     append_tsv,
     extract_round_cost,
-    load_train_split,
-    meets_target,
-    pick_next_target,
-    should_keep,
+    only_split,
+    render_history,
 )
 from foldkit.eval_suite import (
     group_tasks_by_garment,
@@ -59,11 +57,10 @@ class EvalSuiteTest(unittest.TestCase):
                          (1, 3, 1, 1))
         self.assertAlmostEqual(summary["by_category"]["pant_short"]["rate"], 0.5)
         self.assertEqual(summary["by_category"]["pant_short"]["median_steps"], 179.0)
-        report = render_dev_report(summary, failed_lessons="- Round 1 DISCARDED: bad roll")
+        report = render_dev_report(summary)
         self.assertIn("`pant_short` | 1/2 | 50.0%", report)
         self.assertIn("`top_long` | 0/1 | 0.0%", report)
         self.assertIn("ValueError: no reachable pick", report)
-        self.assertIn("Round 1 DISCARDED", report)
         # Must never leak garment filenames or seeds into the Researcher report.
         self.assertNotIn("Pant_Short_Seen_5", report)
         self.assertNotIn("Top_Long_Unseen_0", report)
@@ -84,41 +81,26 @@ class AutoresearchLogicTest(unittest.TestCase):
             },
         }
 
-    def test_should_keep_and_regression_guard(self):
-        champ = self._summary(6, 2, med=220.0)
-        # Strictly more folds, no regression -> KEEP.
-        self.assertTrue(should_keep(self._summary(6, 4), champ)[0])
-        # More total folds, but drops pant_short by 2 (> max_category_drop=1) -> DISCARD.
-        keep, reason = should_keep(self._summary(4, 6), champ, max_category_drop=1)
-        self.assertFalse(keep)
-        self.assertIn("regression in pant_short", reason)
-        # Tied folds, faster median steps, same instability -> KEEP.
-        self.assertTrue(should_keep(self._summary(6, 2, med=180.0), champ)[0])
-        # Tied folds, faster steps, MORE instability -> DISCARD.
-        self.assertFalse(should_keep(self._summary(6, 2, med=180.0, unstable=1), champ)[0])
-        # Fewer folds -> DISCARD.
-        self.assertFalse(should_keep(self._summary(5, 2), champ)[0])
+    def test_history_tells_the_agent_what_his_changes_did(self):
+        self.assertEqual(render_history([]), "")
+        history = [{"round": 0, "commit": "aaa1111", "only": None, "summary": self._summary(6, 2)},
+                   {"round": 1, "commit": "bbb2222", "only": None, "summary": self._summary(8, 3)},
+                   {"round": 2, "commit": "ccc3333", "only": "pant_long", "summary": self._summary(5, 4)}]
+        text = render_history(history)
+        self.assertIn("| 0 | starting library | `aaa1111` | 8/16 | 6/8 | 2/8 |", text)
+        self.assertIn("| 2 | `pant_long` only | `ccc3333` | 9/16 | 5/8 | 4/8 |", text)
+        self.assertIn("The library in `work/` now is round 2's (commit `ccc3333`).", text)
+        self.assertNotIn("round before", text)
 
-    def test_pick_next_target_and_meets_target(self):
-        train = {
-            "pant_short": ["Pant_Short_Seen_0", "Pant_Short_Seen_1"],
-            "pant_long": ["Pant_Long_Seen_0", "Pant_Long_Seen_1"],
-        }
-        dev = self._summary(6, 2)
-        t1 = pick_next_target(train, dev, round_idx=1, num_seeds=8)
-        t2 = pick_next_target(train, dev, round_idx=2, num_seeds=8)
-        t_skip = pick_next_target(train, dev, round_idx=2, num_seeds=8, skip_categories={"pant_long"})
-        self.assertEqual((t1["kind"], t1["garment"]), ("pant_long", "Pant_Long_Seen_0"))
-        self.assertEqual((t2["kind"], t2["garment"]), ("pant_long", "Pant_Long_Seen_1"))
-        self.assertEqual((t_skip["kind"], t_skip["garment"]), ("pant_short", "Pant_Short_Seen_1"))
-        self.assertTrue(set(t1["seeds"]).isdisjoint(t2["seeds"]))
-        self.assertFalse(meets_target(self._summary(8, 8), target_rate=None, min_category_rate=0.625))
-        self.assertFalse(meets_target(self._summary(8, 4), target_rate=0.75, min_category_rate=0.625))
-        self.assertTrue(meets_target(self._summary(7, 6), target_rate=0.75, min_category_rate=0.625))
+    def test_only_split_keeps_one_category(self):
+        split = {"name": "train", "garments": {"pant_short": ["A"], "pant_long": ["B", "C"]}}
+        self.assertEqual(only_split(split, "pant_long")["garments"], {"pant_long": ["B", "C"]})
+        with self.assertRaises(ValueError):
+            only_split(split, "top_long")
 
     def test_frozen_splits_are_disjoint_and_complete(self):
         splits_dir = Path(__file__).resolve().parents[1] / "splits"
-        train = load_train_split(splits_dir / "train.json")
+        train = json.loads((splits_dir / "train.json").read_text())["garments"]
         _, dev_tasks = load_suite(splits_dir / "dev.json")
         _, test_tasks = load_suite(splits_dir / "test.json")
         train_set = {g for gs in train.values() for g in gs}
@@ -137,7 +119,6 @@ class AutoresearchLogicTest(unittest.TestCase):
             root = Path(tmp)
             split = root / "train.json"
             split.write_text(json.dumps({"garments": {"pant_short": ["Pant_Short_Seen_0"]}}))
-            self.assertEqual(load_train_split(split), {"pant_short": ["Pant_Short_Seen_0"]})
             (root / "agent-result.json").write_text(json.dumps({"usage": {"total_cost_usd": 3.3}}))
             (root / "consolidation-result.json").write_text(json.dumps({"usage": {"total_cost_usd": 0.74}}))
             self.assertAlmostEqual(extract_round_cost(root), 4.04)
@@ -147,6 +128,42 @@ class AutoresearchLogicTest(unittest.TestCase):
             self.assertEqual(lines[0].split("\t"), list(TSV_COLUMNS))
             self.assertEqual(lines[1].split("\t")[0], "0")
             self.assertEqual(lines[1].split("\t")[-2], "BASELINE")
+
+class HandoverProblemsTest(unittest.TestCase):
+    def test_failed_checks_and_feedback_leak(self):
+        from foldkit.autoresearch import handover_problems
+        with TemporaryDirectory() as tmp:
+            folder = Path(tmp)
+            self.assertEqual(handover_problems(folder), ([], None))
+            checks = [{"cmd": "python -c import work.fold", "returncode": 0, "tail": ""},
+                      {"cmd": "(scan) control code must not read practice-only fold_checks",
+                       "returncode": 0, "tail": "none"},
+                      {"cmd": "python -m work.test_offline", "returncode": 1,
+                       "tail": "Traceback\nAssertionError: classified top_long as pant_long"}]
+            (folder / "finalize-result.json").write_text(json.dumps({"checks": checks}))
+            failed, leak = handover_problems(folder)
+            self.assertIsNone(leak)
+            self.assertEqual(len(failed), 1)
+            self.assertIn("work.test_offline", failed[0])
+            self.assertIn("classified top_long as pant_long", failed[0])
+            checks[1].update(returncode=1, tail="found in: fold.py, trousers.py")
+            (folder / "finalize-result.json").write_text(json.dumps({"checks": checks}))
+            failed, leak = handover_problems(folder)
+            self.assertEqual((len(failed), leak), (1, "found in: fold.py, trousers.py"))
+            for check in checks:
+                check["stale"] = check["cmd"].startswith("python")
+            (folder / "finalize-result.json").write_text(json.dumps({"checks": checks, "errors": ["commit: boom"]}))
+            failed, leak = handover_problems(folder)
+            self.assertEqual(leak, "found in: fold.py, trousers.py")
+            self.assertEqual(len(failed), 2)
+            self.assertIn("commit: boom", failed[0])
+            self.assertIn("work guard put back", failed[1])
+            for check in checks:
+                check.pop("stale")
+            checks[2].update(returncode=None, tail="timed out after 300s")
+            (folder / "finalize-result.json").write_text(json.dumps({"checks": checks}))
+            self.assertIn("timed out", handover_problems(folder)[0][0])
+
 
 class ActorFailureTest(unittest.TestCase):
     def _result(self, root, **fields):
@@ -187,3 +204,139 @@ class ActorFailureTest(unittest.TestCase):
             self.assertAlmostEqual(usage["total_cost_usd"], 8.3528)
             self.assertEqual(error, billing)
             self.assertEqual(recover_rho_session(Path(tmp, "missing")), ({}, ""))
+
+
+class LoopTest(unittest.TestCase):
+    """scripts/autoresearch.py end to end, with the cloud job replaced by a local fake."""
+
+    def run_loop(self, tmp, *extra, env=None, check=True):
+        import os
+        import subprocess
+        import sys
+        repo = Path(__file__).resolve().parents[1]
+        (tmp / "results").mkdir(exist_ok=True)
+        full_env = dict(os.environ, LAUNDRY_LOCAL_RESULTS=str(tmp / "results"), FAKE_LOG=str(tmp / "calls.log"),
+                        FAKE_FOLDS="8,12,4", **(env or {}))
+        proc = subprocess.run(
+            [sys.executable, str(repo / "scripts/autoresearch.py"), "--run-dir", str(tmp / "run"),
+             "--train-split", str(repo / "splits/train.json"), "--dev-split", str(repo / "splits/dev.json"),
+             "--sky-python", str(repo / "tests/fixtures/fake_submit.py"), *extra],
+            capture_output=True, text=True, env=full_env)
+        if check:
+            self.assertEqual(proc.returncode, 0, proc.stdout + proc.stderr)
+        return proc
+
+    def calls(self, tmp):
+        return [json.loads(line) for line in (tmp / "calls.log").read_text().splitlines()]
+
+    def test_rounds_continue_from_the_latest_work_and_report_every_score(self):
+        with TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            self.run_loop(tmp, "--max-rounds", "3", "--only", "pant_long")
+            state = json.loads((tmp / "run/state.json").read_text())
+            self.assertEqual((state["completed_rounds"], state["total_cost_usd"]), (3, 7.5))
+            self.assertEqual([h["only"] for h in state["history"]], ["pant_long"] * 3)
+            practice = [c for c in self.calls(tmp) if "--eval-suite" not in c]
+            self.assertNotIn("--prior-work", practice[0])
+            for later in practice[1:]:
+                self.assertEqual(later[later.index("--prior-work") + 1], str((tmp / "run/current").resolve()))
+            split = json.loads(Path(practice[0][practice[0].index("--train-split") + 1]).read_text())
+            self.assertEqual(list(split["garments"]), ["pant_long"])
+            report = (tmp / "run/round-03-dev-report.md").read_text()
+            self.assertIn("| 1 | `pant_long` only |", report)
+            self.assertIn("| 8/32 |", report)
+            self.assertIn("| 12/32 |", report)
+            self.assertNotIn("| 4/32 |", report)  # round 3's own score comes after its report
+            self.assertEqual((tmp / "run/current/fold.py").read_text(),
+                             Path(state["history"][-1]["work"], "fold.py").read_text())
+            rows = (tmp / "run/results.tsv").read_text().splitlines()
+            self.assertEqual(len(rows), 4)
+
+    def test_interrupted_dev_eval_resumes_without_repeating_practice(self):
+        with TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            failed = self.run_loop(tmp, "--max-rounds", "1", env={"FAKE_FAIL_EVAL": "1"}, check=False)
+            self.assertNotEqual(failed.returncode, 0)
+            state = json.loads((tmp / "run/state.json").read_text())
+            self.assertEqual((state["completed_rounds"], state["total_cost_usd"]), (0, 2.5))
+            self.assertEqual(state["pending_eval"]["round"], 1)
+            self.run_loop(tmp, "--max-rounds", "1")
+            state = json.loads((tmp / "run/state.json").read_text())
+            self.assertEqual((state["completed_rounds"], state["total_cost_usd"]), (1, 2.5))
+            self.assertEqual(len([c for c in self.calls(tmp) if "--eval-suite" not in c]), 1)
+
+    def test_cut_off_session_records_spend_and_is_not_scored(self):
+        with TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            proc = self.run_loop(tmp, "--max-rounds", "1", env={"FAKE_FATAL": "1"}, check=False)
+            self.assertIn("aborted before Dev eval", proc.stderr)
+            state = json.loads((tmp / "run/state.json").read_text())
+            self.assertEqual((state["completed_rounds"], state["total_cost_usd"]), (0, 2.5))
+            self.assertFalse([c for c in self.calls(tmp) if "--eval-suite" in c])
+
+    def test_failed_job_with_a_fetched_result_still_counts(self):
+        with TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            self.run_loop(tmp, "--max-rounds", "1", env={"FAKE_JOB_FAILS": "1"})
+            state = json.loads((tmp / "run/state.json").read_text())
+            self.assertEqual((state["completed_rounds"], state["total_cost_usd"]), (1, 2.5))
+
+    def test_start_from_a_library_dry_run_and_old_run_folder(self):
+        import subprocess
+        with TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            start = tmp / "start"
+            start.mkdir()
+            subprocess.run(["git", "init", "-q", str(start)], check=True)
+            (start / "fold.py").write_text("ROUND = 'start'\n")
+            subprocess.run(["git", "-C", str(start), "-c", "user.name=t", "-c", "user.email=t@t",
+                            "add", "-A"], check=True)
+            subprocess.run(["git", "-C", str(start), "-c", "user.name=t", "-c", "user.email=t@t",
+                            "commit", "-qm", "start"], check=True)
+            summary = tmp / "start-summary.json"
+            summary.write_text(json.dumps({"suite": "dev", "module": "work.fold", "folded": 22, "total": 32,
+                                           "rate": 0.6875, "median_steps_folded": 299, "unstable": 0,
+                                           "errors": 0, "episodes": [], "by_category": {}}))
+            begin = ("--initial-work", str(start), "--initial-summary", str(summary))
+            self.run_loop(tmp, *begin, "--max-rounds", "1", "--dry-run")
+            self.assertFalse((tmp / "run").exists())
+            self.run_loop(tmp, *begin, "--max-rounds", "1")
+            state = json.loads((tmp / "run/state.json").read_text())
+            self.assertEqual(Path(state["history"][0]["work"]).name, "round-00-work")
+            self.assertEqual(Path(state["history"][0]["work"], "fold.py").read_text(), "ROUND = 'start'\n")
+            self.assertNotEqual((tmp / "run/current/fold.py").read_text(), "ROUND = 'start'\n")
+            self.assertEqual(len([c for c in self.calls(tmp) if "--eval-suite" in c]), 1)
+            (tmp / "old").mkdir()
+            (tmp / "old/state.json").write_text(json.dumps({"completed_rounds": 2, "plateau": 1}))
+            import os
+            import sys
+            repo = Path(__file__).resolve().parents[1]
+            old = subprocess.run(
+                [sys.executable, str(repo / "scripts/autoresearch.py"), "--run-dir", str(tmp / "old"),
+                 "--train-split", str(repo / "splits/train.json"), "--dev-split", str(repo / "splits/dev.json")],
+                capture_output=True, text=True, env=dict(os.environ))
+            self.assertIn("use a new --run-dir", old.stderr)
+
+
+class RecheckAfterGuardTest(unittest.TestCase):
+    def test_scan_is_repeated_and_executed_checks_marked_stale(self):
+        from foldkit.finalize import SCAN, recheck_after_guard
+        with TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            work = tmp / "work"
+            work.mkdir()
+            (work / "fold.py").write_text("obs.get('fold_checks')\n")  # what the guard put back
+            result, guard = tmp / "finalize-result.json", tmp / "work-guard.json"
+            result.write_text(json.dumps({"checks": [
+                {"cmd": "python -c import work.fold", "returncode": 0, "tail": ""},
+                {"cmd": SCAN, "returncode": 0, "tail": "none"}]}))
+            guard.write_text(json.dumps({"reverted": True}))
+            report = recheck_after_guard(work, result, guard)
+            self.assertEqual([(c["cmd"] == SCAN, c["returncode"], c.get("stale", False)) for c in report["checks"]],
+                             [(False, 0, True), (True, 1, False)])
+            self.assertEqual(json.loads(result.read_text())["guard_reverted"], True)
+            guard.write_text(json.dumps({"reverted": False}))
+            (work / "fold.py").write_text("pass\n")
+            report = recheck_after_guard(work, result, guard)
+            self.assertEqual([c["returncode"] for c in report["checks"]], [0, 0])
+            self.assertTrue(report["checks"][0]["stale"])  # a flag once set is kept

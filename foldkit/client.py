@@ -1,6 +1,8 @@
 import json
 import os
 from pathlib import Path
+import subprocess
+import sys
 import time
 from urllib.error import HTTPError
 from urllib.request import Request, urlopen
@@ -26,7 +28,7 @@ class Robot:
         """Current paused frame, with each gripper's modelled pose and the time left."""
         return self._annotate(self._post("/actor/observe", {}))
 
-    def reset(self, same_start=False, category=None, garment_index=None):
+    def reset(self, same_start=False, category=None, garment_index=None, demo=None):
         """Abandon this episode and start the next.
 
         When starts vary across episodes, reset() advances to the next start and
@@ -35,6 +37,8 @@ class Robot:
         In multi-garment practice sessions (see spec()["practice_pool"]), pass
         category="pant_short"|"pant_long"|"top_short"|"top_long" (and optional
         garment_index) to switch garments in place with a fresh random pose.
+        Where spec()["demos"] exists, demo=k lays that garment where its k-th
+        demonstration was recorded, ready for the rows from demo().
         Returns the new episode's first frame. Raises if no episodes are left.
         """
         body = {}
@@ -44,6 +48,8 @@ class Robot:
             body["category"] = category
         if garment_index is not None:
             body["garment_index"] = garment_index
+        if demo is not None:
+            body["demo"] = demo
         return self._annotate(self._post("/actor/reset", body))
 
     def _annotate(self, obs):
@@ -81,12 +87,103 @@ class Robot:
             "top_camera": "640x480 pinhole. scene.top_camera_intrinsics is the 3x3 pixel "
                           "matrix. Camera axes are x right, y down, z forward. Depth is metres "
                           "along the view axis.",
-            "effort": "Torque each joint's motor is applying, in newton metres, in action "
-                      "order. gripper_load is the two gripper entries.",
             "kinematics": "Model of the arm from its URDF. It ignores collisions, the table, "
                           "the cloth and actuator lag. The arm has five joints, so a goal can "
                           "fix position, tilt from vertical and wrist roll, and nothing more.",
         }
+
+    def history(self):
+        """Every finished episode of this session, in order, as the bridge recorded it.
+
+        Each row has episode, start_index, start_attempt, steps, reason (`success`,
+        `reset`, `budget`, ...) and code (a short digest of the work/ control files
+        that last ran in it, None if nothing was submitted). Practice-pool sessions
+        add category, garment_index and demo (when the start came from a
+        demonstration), and practice adds checks_passed: the scorer's
+        per-condition flags when the episode ended. The running episode is not listed.
+        """
+        return self._post("/actor/history", {})["episodes"]
+
+    def demo(self, category, garment_index, demo=0):
+        """Rows of one of the organizers' demonstrations: a person folding this garment.
+
+        Practice only, where spec()["demos"] lists the steps in each. The rows are
+        12 joint targets per step, as submit() takes them. They fold the garment
+        only from the start reset(category=..., garment_index=..., demo=...) lays out.
+        """
+        return self._post("/actor/demo", {"category": category, "garment_index": garment_index,
+                                          "demo": demo})["actions"]
+
+    def trail(self):
+        """Overhead frames kept every 60 steps of the current or last episode: [{"step", "image"}]."""
+        return self._post("/actor/trail", {})["frames"]
+
+    def trial(self, category=None, garment_index=None, same_start=False, module="work.fold",
+              montage=None, timeout=None):
+        """Run one whole attempt of ``python -m module`` and report how it went.
+
+        Starts a new episode unless the current one is untouched and nothing else
+        was asked for, runs the module as the verifier does (a separate process,
+        no arguments), then reads the result. Returns reason (`success`, `budget`,
+        ..., or `not_finished` when the module returned with the episode still
+        open), steps, returncode, the ends of stdout and stderr, the practice
+        labels, and in practice the final fold_checks. montage="scratch/x.png"
+        also writes the overhead view every 60 steps plus the final frame, left
+        to right then top to bottom, as one image. The module is stopped after
+        timeout seconds; left as None, that is long enough for a full-length
+        attempt (about 5 minutes at a 600-step budget).
+        """
+        if timeout is None:
+            timeout = 60 + 0.4 * self._post("/actor/spec", {})["action_budget"]
+        obs = self.observe()
+        if obs.get("done") or obs.get("step") or same_start or category is not None or garment_index is not None:
+            obs = self.reset(same_start=same_start, category=category, garment_index=garment_index)
+        if obs.get("done"):
+            return {"reason": obs.get("reason"), "steps": 0, "error": "the episode did not start"}
+        result = {key: obs[key] for key in ("episode", "practice_category", "practice_garment_index")
+                  if key in obs}
+        started = time.time()
+        try:
+            run = subprocess.run([sys.executable, "-m", module], capture_output=True, text=True,
+                                 timeout=timeout, env=dict(os.environ, LAUNDRY_URL=self.url))
+            result.update(returncode=run.returncode, stdout=run.stdout[-1500:], stderr=run.stderr[-1500:])
+        except subprocess.TimeoutExpired as late:
+            def text(value):
+                return (value.decode(errors="replace") if isinstance(value, bytes) else value or "")[-1500:]
+            result.update(returncode=None, error=f"{module} did not return within {timeout} s",
+                          stdout=text(late.stdout), stderr=text(late.stderr))
+        after = self.observe()
+        done = bool(after.get("done"))
+        result.update(reason=after.get("reason") if done else "not_finished",
+                      steps=after.get("targets_issued") if done else after.get("step"),
+                      seconds=round(time.time() - started, 1))
+        if "fold_checks" in after:
+            result["fold_checks"] = after["fold_checks"]
+        if montage:
+            frames = [entry["image"] for entry in self.trail()]
+            if after.get("images"):
+                frames.append(after["images"]["top"])
+            if frames:
+                self._montage(frames, montage)
+                result["montage"] = str(montage)
+        return result
+
+    @staticmethod
+    def _montage(images, path, columns=4):
+        """Tile camera frames at half size into one PNG."""
+        import base64
+        import numpy as np
+        from .png import decode_rgb, write_png
+        tiles = [decode_rgb(image)[::2, ::2, :3] for image in images]
+        h, w, _ = tiles[0].shape
+        rows = -(-len(tiles) // columns)
+        sheet = np.zeros((rows * h, min(columns, len(tiles)) * w, 3), dtype=np.uint8)
+        for n, tile in enumerate(tiles):
+            r, c = divmod(n, columns)
+            sheet[r*h:(r+1)*h, c*w:(c+1)*w] = tile[:h, :w]
+        Path(path).parent.mkdir(parents=True, exist_ok=True)
+        write_png({"base64": base64.b64encode(sheet.tobytes()).decode("ascii"),
+                   "dtype": "uint8", "shape": list(sheet.shape)}, path)
 
     def submit(self, frame, targets):
         """Submit successive bimanual targets and await a new frame or ending."""

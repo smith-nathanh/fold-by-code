@@ -31,7 +31,7 @@ else
   bash scripts/prepare-actor.sh "$actor_dir/workspace"
 fi
 cp scripts/practice-agent.py "$actor_dir/workspace/run_trial.py"
-cp foldkit/harnesses.py "$actor_dir/workspace/foldkit/harnesses.py"
+cp foldkit/harnesses.py foldkit/finalize.py "$actor_dir/workspace/foldkit/"
 if [[ ${LAUNDRY_HAS_DEV_REPORT:-0} == 1 && -f dev-report.md ]]; then
   cp dev-report.md "$actor_dir/workspace/DEV_REPORT.md"
 fi
@@ -86,7 +86,7 @@ else
 fi
 sudo chown -R laundryactor:laundryactor "$actor_dir"
 # Record inherited --prior-work control files (if any) so clean rollbacks to
-# the inherited champion always pass verified-code enforcement.
+# the inherited library always pass verified-code enforcement.
 uv run --locked python -m foldkit.work_guard baseline \
   --work-dir "$actor_dir/workspace/work" \
   --read-as-user laundryactor \
@@ -113,7 +113,17 @@ elif [[ ${LAUNDRY_POSE:-seed} != seed ]]; then
   read -r -a pose <<< "--pose $LAUNDRY_POSE"
   if (( ${#pose[@]} > 7 )); then starts=varied; fi
 fi
-uv run --locked python -m foldkit.bridge --garment "${LAUNDRY_GARMENT:-Top_Long_Seen_0}" --kind "${LAUNDRY_KIND:-top_long}" --seed 0 --budget "${LAUNDRY_BUDGET:-1500}" --episodes "${LAUNDRY_EPISODES:-4}" --max-attempts-per-start "${LAUNDRY_MAX_ATTEMPTS_PER_START:-3}" ${pool[@]+"${pool[@]}"} ${pose[@]+"${pose[@]}"} ${seeds[@]+"${seeds[@]}"} --frames "$out/frames" --frame-every 2 --encode-video --work-dir "$actor_dir/workspace/work" --work-user laundryactor --verified-snapshots "$out/verified-work" --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
+# Practice shows the actor the scorer's per-condition checks; the single-episode
+# held-out agent evaluation does not.
+checks=()
+if [[ ${LAUNDRY_EVAL_AGENT:-0} != 1 ]]; then
+  checks=(--expose-checks)
+  # submit-practice.py --demos stages the organizers' demonstrations for the pool.
+  if [[ ${LAUNDRY_HAS_DEMOS:-0} == 1 && $starts == practice_pool && -f demos.json ]]; then
+    checks+=(--demos demos.json)
+  fi
+fi
+uv run --locked python -m foldkit.bridge --garment "${LAUNDRY_GARMENT:-Top_Long_Seen_0}" --kind "${LAUNDRY_KIND:-top_long}" --seed 0 --budget "${LAUNDRY_BUDGET:-1500}" --episodes "${LAUNDRY_EPISODES:-4}" --max-attempts-per-start "${LAUNDRY_MAX_ATTEMPTS_PER_START:-3}" ${pool[@]+"${pool[@]}"} ${pose[@]+"${pose[@]}"} ${seeds[@]+"${seeds[@]}"} ${checks[@]+"${checks[@]}"} --frames "$out/frames" --frame-every 2 --encode-video --work-dir "$actor_dir/workspace/work" --work-user laundryactor --verified-snapshots "$out/verified-work" --log "$out/episode.jsonl" > "$out/bridge.log" 2>&1 &
 bridge=$!
 sim=""
 cleanup() {
@@ -124,7 +134,7 @@ cleanup() {
   kill "$bridge" 2>/dev/null || true
   wait "$bridge" 2>/dev/null || true
   sudo cp -a "$actor_dir/workspace/work" "$out/work" 2>/dev/null || true
-  for f in sessions agent-result.json consolidation-result.json; do
+  for f in sessions agent-result.json finalize-result.json consolidation-result.json; do
     if sudo test -e "$actor_dir/$f"; then sudo cp -a "$actor_dir/$f" "$out/"; fi
   done
   sudo chown -R "$(id -u):$(id -g)" "$out"
@@ -133,6 +143,11 @@ cleanup() {
       --work-dir "$out/work" \
       --store-dir "$out/verified-work" \
       --report "$out/work-guard.json" || true
+    # The guard may have put back older control code; make the hand-over
+    # result describe the library that will be scored.
+    uv run --locked python -m foldkit.finalize \
+      --work "$out/work" --result "$out/finalize-result.json" \
+      --guard "$out/work-guard.json" || true
   fi
 }
 trap cleanup EXIT
@@ -149,4 +164,4 @@ uv run --locked python -m foldkit.sim_supervisor \
 sim=$!
 # Use the actor's own uid; no cloud keys in its environment. Only that uid can
 # enter the workspace. The two paths are ones the trial must find unreadable.
-printf '%s\n' "$key" | sudo -u laundryactor -H env -i -C "$actor_dir/workspace" LAUNDRY_HARNESS="$harness" LAUNDRY_HARNESS_CMD="${LAUNDRY_HARNESS_CMD:-}" LAUNDRY_MODEL="${LAUNDRY_MODEL:-gpt-6.2-sol}" LAUNDRY_MAX_COST="${LAUNDRY_MAX_COST:-8}" LAUNDRY_STARTS="$starts" LAUNDRY_REASONING_EFFORT="${LAUNDRY_REASONING_EFFORT:-medium}" LAUNDRY_CONSOLIDATE="${LAUNDRY_CONSOLIDATE:-1}" LAUNDRY_EVAL_AGENT="${LAUNDRY_EVAL_AGENT:-0}" HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/local/bin:/usr/bin:/bin" timeout -k 30 165m "$actor_dir/venv/bin/python" run_trial.py "$out" "$root"
+printf '%s\n' "$key" | sudo -u laundryactor -H env -i -C "$actor_dir/workspace" LAUNDRY_HARNESS="$harness" LAUNDRY_HARNESS_CMD="${LAUNDRY_HARNESS_CMD:-}" LAUNDRY_MODEL="${LAUNDRY_MODEL:-gpt-6.2-sol}" LAUNDRY_MAX_COST="${LAUNDRY_MAX_COST:-8}" LAUNDRY_STARTS="$starts" LAUNDRY_REASONING_EFFORT="${LAUNDRY_REASONING_EFFORT:-medium}" LAUNDRY_CONSOLIDATE="${LAUNDRY_CONSOLIDATE:-0}" LAUNDRY_EVAL_AGENT="${LAUNDRY_EVAL_AGENT:-0}" HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/local/bin:/usr/bin:/bin" timeout -k 30 165m "$actor_dir/venv/bin/python" run_trial.py "$out" "$root"

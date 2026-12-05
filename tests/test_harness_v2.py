@@ -366,5 +366,62 @@ class HarnessesTest(unittest.TestCase):
             self.assertEqual(res.text.strip(), str(len("sys\n\nhello robot")))
 
 
+class FinalizeTest(unittest.TestCase):
+    def test_hand_over_writes_logs_runs_checks_and_commits(self):
+        from foldkit.finalize import finalize
+        with TemporaryDirectory() as tmp:
+            ws = Path(tmp)
+            work, scratch = ws / "work", ws / "scratch"
+            (scratch / "runs").mkdir(parents=True)
+            work.mkdir()
+            (work / "__init__.py").write_text("")
+            (work / "fold.py").write_text("VALUE = 1\n")
+            (work / "test_offline.py").write_text(
+                "import os\nprint('bridge', os.environ['LAUNDRY_URL'])\nraise SystemExit(3)\n")
+            git = ["git", "-c", "user.name=t", "-c", "user.email=t@t", "-C", str(work)]
+            subprocess.run([*git, "init", "-q"], check=True)
+            subprocess.run([*git, "add", "-A"], check=True)
+            subprocess.run([*git, "commit", "-q", "-m", "init"], check=True)
+            # Left uncommitted by an actor that was cut off mid-session.
+            (work / "fold.py").write_text("VALUE = 2\n")
+            (scratch / "runs" / "results.log").write_text("g0 ok 299\n")
+            (scratch / "probe.py").write_text("print('throwaway')\n")
+            (scratch / "big.log").write_text("x" * (300 * 1024))
+            rows = [
+                {"episode": 0, "category": "pant_long", "garment_index": 3, "start_index": 0,
+                 "start_attempt": 0, "steps": 361, "reason": "reset", "code": "abc1234567",
+                 "checks_passed": [True, False, True]},
+                {"episode": 1, "category": "pant_short", "garment_index": 0, "start_index": 1,
+                 "start_attempt": 0, "steps": 89, "reason": "success", "code": None},
+            ]
+            report = finalize(ws, rows, "20261205T000000Z")
+            out = work / "logs" / "session-20261205T000000Z"
+            self.assertEqual((out / "episodes.tsv").read_text().splitlines()[1:], [
+                "0\tpant_long\t3\t0\t0\t361\treset\tabc1234567\t101",
+                "1\tpant_short\t0\t1\t0\t89\tsuccess\t\t",
+            ])
+            self.assertEqual((report["episodes"], report["folded"]), (2, 1))
+            self.assertEqual(report["scratch_logs"], ["runs/results.log"])
+            self.assertFalse((out / "scratch" / "probe.py").exists())
+            self.assertFalse((out / "scratch" / "big.log").exists())
+            imported, scan, offline = report["checks"]
+            self.assertEqual((imported["returncode"], scan["returncode"]), (0, 0))
+            self.assertEqual(offline["returncode"], 3)
+            self.assertIn("bridge http://127.0.0.1:9", offline["tail"])
+            self.assertIn("exit 3", (out / "checks.txt").read_text())
+            self.assertTrue(report["commit"]["committed"])
+            self.assertEqual(subprocess.run([*git, "status", "--porcelain"], capture_output=True, text=True).stdout, "")
+            self.assertEqual(subprocess.run([*git, "show", "HEAD:fold.py"], capture_output=True, text=True).stdout,
+                             "VALUE = 2\n")
+            # No bridge and nothing new: still reports, and the second commit is a no-op apart from its own logs.
+            (work / "fold.py").write_text("def run(o):\n    return o.get('fold_checks')\n")
+            again = finalize(ws, None, "20261205T000000Z")
+            self.assertEqual((again["checks"][1]["returncode"], again["checks"][1]["tail"]), (1, "found in: fold.py"))
+            self.assertTrue(again["commit"]["committed"])
+            again = finalize(ws, None, "20261205T000000Z")
+            self.assertIsNone(again["episodes"])
+            self.assertEqual(again["commit"].get("reason"), "clean")
+
+
 if __name__ == "__main__":
     unittest.main()

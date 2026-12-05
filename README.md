@@ -73,7 +73,7 @@ fold-by-code/
 uv run --locked python -m unittest discover -s tests -v
 ```
 
-This exercises the HTTP bridge, in-place multi-garment practice pool & category switching, analytical SO-101 IK & `cartesian_path` interpolation, `eval_suite` sanitization, autoresearch keep/discard logic, and split disjointness across all 48 garments.
+This exercises the HTTP bridge, in-place multi-garment practice pool & category switching, analytical SO-101 IK & `cartesian_path` interpolation, `eval_suite` sanitization, autoresearch score-history reporting, and split disjointness across all 48 garments.
 
 ### 2. Run a cloud practice session or zero-shot evaluation (SkyPilot + GCP L4)
 
@@ -104,7 +104,18 @@ python scripts/autoresearch.py \
   --model claude-fable-5-2 \
   --max-rounds 4 --max-total-cost 40 \
   --env-file /path/to/.env
+
+# Go back to an existing library and have the agent work on long trousers only
+python scripts/autoresearch.py \
+  --run-dir results/<new-run> \
+  --initial-work <work folder of the round to start from> \
+  --initial-summary results/<run>/round-NN-summary.json \
+  --only pant_long --demos results/demos/practice-demos.json \
+  --train-split splits/train.json --dev-split splits/dev.json \
+  --max-rounds 2
 ```
+
+The loop prints where each round's `work/` is and which round scored best; `<run>/current` is always the latest round's, not the best. Every session continues from the one before it and is told each earlier round's Dev score. Nothing is promoted or discarded automatically.
 
 The simulator uses the pinned LeHome fork revision `5ea947ed83abf414180f4c503dbb31b9d6aa39f8` inside [IliaLarchenko/lehome_solution](https://github.com/IliaLarchenko/lehome_solution) (`ca73828d82b61ad6cf60a0069f67892359a902d7`).
 

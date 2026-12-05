@@ -1,4 +1,4 @@
-"""Pure selection, curriculum, and logging logic for Karpathy-style autoresearch."""
+"""Pure reporting and logging logic for the practise-score-repeat loop."""
 from __future__ import annotations
 
 import json
@@ -15,91 +15,45 @@ TSV_COLUMNS = (
 )
 
 
-def should_keep(candidate: dict, champion: dict, max_category_drop: int = 1) -> tuple[bool, str]:
-    """Decide whether to promote a candidate work/ library over the current champion.
+def render_history(history: list[dict]) -> str:
+    """The score of every round so far, as one table.
 
-    Enforces a per-category regression guard, then promotes on strictly more
-    folds (or tied folds with strictly faster median steps and no more
-    simulator instability).
+    ``history`` holds one entry per scored round, oldest first:
+    {"round", "commit" (work/ HEAD that was scored), "only" (category the session
+    was limited to, or None), "summary" (the Dev suite summary)}.
     """
-    cand_cats = candidate.get("by_category") or {}
-    champ_cats = champion.get("by_category") or {}
-    for cat, ch in champ_cats.items():
-        c_folded = (cand_cats.get(cat) or {}).get("folded", 0)
-        if c_folded < ch["folded"] - max_category_drop:
-            return (
-                False,
-                f"regression in {cat}: {c_folded}/{ch['total']} vs champion {ch['folded']}/{ch['total']}",
-            )
+    if not history:
+        return ""
+    cats = [c for c in CATEGORIES if any(c in (h["summary"].get("by_category") or {}) for h in history)]
 
-    cand_f, champ_f = int(candidate.get("folded", 0)), int(champion.get("folded", 0))
-    if cand_f > champ_f:
-        return True, f"improved folds {champ_f} -> {cand_f}"
-    if cand_f < champ_f:
-        return False, f"fewer folds {cand_f} < {champ_f}"
+    def cell(entry, cat):
+        return format_cat_cell(entry["summary"], cat)
 
-    cand_u, champ_u = int(candidate.get("unstable", 0)), int(champion.get("unstable", 0))
-    cand_med = candidate.get("median_steps_folded")
-    champ_med = champion.get("median_steps_folded")
-    if cand_f > 0 and cand_u <= champ_u and cand_med is not None and champ_med is not None:
-        if cand_med < champ_med - 5.0:
-            return True, f"tied folds ({cand_f}), faster median steps {champ_med:.0f} -> {cand_med:.0f}"
-    return False, f"no improvement (tied at {cand_f} folds)"
-
-
-def meets_target(summary: dict, target_rate: float | None, min_category_rate: float) -> bool:
-    """Whether a Dev summary meets both overall and per-category stopping thresholds."""
-    if target_rate is None:
-        return False
-    if float(summary.get("rate", 0.0)) < target_rate:
-        return False
-    cats = summary.get("by_category") or {}
-    if not cats:
-        return False
-    return all(float(stats.get("rate", 0.0)) >= min_category_rate for stats in cats.values())
+    lines = [
+        "## Score history",
+        "",
+        "Zero-shot validation after each session, on the same held-out starts every time. "
+        "`work/` commit is the library that was scored; `git -C work log` has them all.",
+        "",
+        "| Round | Session worked on | `work/` commit | Overall | " + " | ".join(f"`{c}`" for c in cats) + " |",
+        "|---|---|---|---:|" + "---:|" * len(cats),
+    ]
+    for h in history:
+        what = "starting library" if h["round"] == 0 else (f"`{h['only']}` only" if h.get("only") else "all categories")
+        lines.append(f"| {h['round']} | {what} | `{h.get('commit') or '?'}` | "
+                     f"{h['summary']['folded']}/{h['summary']['total']} | "
+                     + " | ".join(cell(h, c) for c in cats) + " |")
+    last = history[-1]
+    lines += ["", f"The library in `work/` now is round {last['round']}'s (commit `{last.get('commit') or '?'}`)."]
+    return "\n".join(lines) + "\n"
 
 
-def pick_next_target(train_garments: dict[str, list[str]], dev_summary: dict,
-                     round_idx: int, num_seeds: int = 8, seed_base: int = 100,
-                     skip_categories: set[str] | None = None) -> dict:
-    """Choose the next practice garment and disjoint seed block from the weakest Dev category.
-
-    If ``skip_categories`` is given (e.g. a category that was just discarded),
-    prefer another lagging category when alternatives exist so plateau detection
-    never gets stuck retrying one hard category while others haven't been tried.
-    """
-    available = [c for c in CATEGORIES if train_garments.get(c)]
-    for c in train_garments:
-        if c not in available and train_garments[c]:
-            available.append(c)
-    if not available:
-        raise ValueError("train_garments has no garments")
-
-    candidates = [c for c in available if not skip_categories or c not in skip_categories]
-    if not candidates:
-        candidates = available
-
-    by_cat = dev_summary.get("by_category") or {}
-    # Sort by lowest Dev rate, breaking ties by curriculum order.
-    chosen_cat = min(
-        candidates,
-        key=lambda c: (float((by_cat.get(c) or {}).get("rate", 0.0)), available.index(c)),
-    )
-    pool = train_garments[chosen_cat]
-    garment = pool[(round_idx - 1) % len(pool)]
-    start_seed = seed_base + (round_idx - 1) * num_seeds
-    seeds = list(range(start_seed, start_seed + num_seeds))
-    return {"kind": chosen_cat, "garment": garment, "seeds": seeds}
-
-
-def load_train_split(path: Path) -> dict[str, list[str]]:
-    """Load splits/train.json as {kind: [garment_name, ...]}."""
-    raw = json.loads(Path(path).read_text())
-    if isinstance(raw, dict) and isinstance(raw.get("garments"), dict):
-        return {k: list(v) for k, v in raw["garments"].items()}
-    if isinstance(raw, dict):
-        return {k: list(v) for k, v in raw.items() if isinstance(v, list)}
-    raise ValueError("train split must be a JSON object mapping category -> [garment, ...]")
+def only_split(split: dict, only: str) -> dict:
+    """A train split limited to one category, for a session told to work on it alone."""
+    garments = (split.get("garments") or {}).get(only)
+    if not garments:
+        raise ValueError(f"the train split has no {only} garments")
+    return {**split, "garments": {only: list(garments)}}
 
 
 def extract_round_cost(practice_dir: Path) -> float:
@@ -136,6 +90,36 @@ def actor_failure(practice_dir: Path) -> str | None:
     if tokens == 0 and int(usage.get("num_turns", 0) or 0) == 0:
         return f"actor ended with status {status!r} and no recorded model usage"
     return None
+
+
+def handover_problems(practice_dir: Path) -> tuple[list[str], str | None]:
+    """What the scripted hand-over found wrong with a practised library.
+
+    Returns (failed checks, one line each, for the next Dev report) and, when
+    control code reads the practice-only scorer feedback, a description of
+    where: that library does not do at evaluation what it did in practice.
+    """
+    file = practice_dir / "finalize-result.json"
+    if not file.is_file():
+        return [], None
+    report = json.loads(file.read_text())
+    failed, leak = [f"hand-over step failed: {e}" for e in report.get("errors") or []], None
+    stale = False
+    for check in report.get("checks") or []:
+        cmd = str(check.get("cmd") or "")
+        last = (str(check.get("tail") or "").strip().splitlines() or [""])[-1][:200]
+        if check.get("stale"):
+            stale = True  # ran on code the work guard has since replaced
+        elif check.get("returncode") == 0:
+            continue
+        elif cmd.startswith("(scan)"):
+            leak = last or "control code reads fold_checks"
+        else:
+            failed.append(f"`{cmd}` failed (exit {check['returncode']}): {last}")
+    if stale:
+        failed.append("The work guard put back earlier, simulator-tested control code after the import "
+                      "and offline-test checks ran, so those were not checked on this library. Run them first.")
+    return failed, leak
 
 
 def append_tsv(path: Path, row: dict) -> None:

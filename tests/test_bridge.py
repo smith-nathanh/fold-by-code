@@ -1,5 +1,6 @@
 import io
 import json
+import os
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -144,6 +145,11 @@ class BridgeTest(unittest.TestCase):
         self.assertEqual([(e["episode"], e["reason"]) for e in events if e["event"] == "episode_end"],
                          [(0, "reset"), (1, "budget")])
         self.assertEqual([e["episode"] for e in events if e["event"] == "reset"], [0, 1])
+        # The actor can read the same record; outside practice pools it names no garment.
+        self.assertEqual(session.handle("/actor/history", {})["episodes"], [
+            {"episode": 0, "start_index": 0, "start_attempt": 0, "steps": 2, "reason": "reset", "code": None},
+            {"episode": 1, "start_index": 0, "start_attempt": 1, "steps": 5, "reason": "budget", "code": None},
+        ])
 
     def test_budget_end_waits_for_the_actor_between_episodes(self):
         session = Session("shirt", "top_long", 7, 1, io.StringIO(), timeout=3, episodes=2)
@@ -344,6 +350,12 @@ class BridgeTest(unittest.TestCase):
             self.assertEqual((obs3["practice_category"], obs3["practice_garment_index"]), ("pant_long", 1))
             obs4 = session.handle("/actor/reset", {"category": "top_long"})
             self.assertEqual((obs4["practice_category"], obs4["practice_garment_index"]), ("top_long", 0))
+            history = session.handle("/actor/history", {})["episodes"]
+            self.assertEqual(
+                [(h["episode"], h["category"], h["garment_index"], h["start_attempt"], h["reason"]) for h in history],
+                [(0, "pant_short", 0, 0, "reset"), (1, "pant_long", 0, 0, "reset"),
+                 (2, "pant_long", 0, 1, "reset"), (3, "pant_long", 1, 0, "reset")])
+            self.assertFalse(any("Seen" in json.dumps(h) for h in history))
             with session.changed:
                 session.finish("test_done")
         finally:
@@ -756,3 +768,171 @@ class SimSupervisorRecoveryTest(unittest.TestCase):
                 listener.join(5)
             self.assertEqual(sup_rc, [0])
             self.assertIn("restarting simulator (1/2)", (tmp / "sim.log").read_text())
+
+
+class FoldChecksTest(unittest.TestCase):
+    """The scorer's per-condition feedback reaches the actor only when practice opts in."""
+
+    def run_episode(self, **kwargs):
+        session = Session("trousers", "pant_long", 7, 5, io.StringIO(), timeout=3, episodes=2, **kwargs)
+
+        def simulate():
+            session.handle("/next_task", {})
+            session.handle("/reset", {})
+            first = {**observation(), "check_status": [True, False, False], "check_distances": [0.5, 1.5, 2.0]}
+            session.handle("/infer", first)
+            later = {**observation(), "check_status": [True, True, False], "check_distances": [0.4, 0.9, 1.2]}
+            session.handle("/infer", later)
+            session.handle("/update_check_status", {"check_status": [True, True, True],
+                                                    "check_distances": [0.4, 0.9, 0.7]})
+
+        worker = Thread(target=simulate)
+        worker.start()
+        frame = session.handle("/actor/observe", {})
+        session.handle("/actor/submit", {"frame": frame["frame"], "targets": [[0]*12]})
+        mid = session.handle("/actor/observe", {})
+        session.handle("/actor/submit", {"frame": mid["frame"], "targets": [[0]*12]})
+        worker.join(4)
+        end = session.handle("/actor/observe", {})
+        return frame, mid, end, session.handle("/actor/history", {})["episodes"]
+
+    def test_practice_sees_checks_on_every_frame_and_in_history(self):
+        frame, mid, end, history = self.run_episode(expose_checks=True)
+        self.assertEqual(frame["fold_checks"], {"passed": [True, False, False], "distances": [0.5, 1.5, 2.0],
+                                                "scored_step": 0})
+        self.assertEqual(mid["fold_checks"]["passed"], [True, True, False])
+        self.assertEqual(end["reason"], "success")
+        self.assertEqual(end["fold_checks"], {"passed": [True, True, True], "distances": [0.4, 0.9, 0.7],
+                                              "scored_step": 2})
+        self.assertEqual(history[0]["checks_passed"], [True, True, True])
+
+    def test_evaluation_never_sees_checks(self):
+        frame, mid, end, history = self.run_episode()
+        self.assertEqual(end["reason"], "success")
+        for seen in (frame, mid, end, history[0]):
+            self.assertFalse({"fold_checks", "checks_passed", "check_status", "check_distances"} & set(seen))
+
+
+class ScoredStepTest(unittest.TestCase):
+    def test_scoring_steps(self):
+        from foldkit.bridge import scored_step
+        self.assertEqual([scored_step(s) for s in (0, 28, 29, 30, 58, 59, 88, 89, 599)],
+                         [0, 0, 29, 29, 29, 59, 59, 89, 599])
+
+
+class EffortTest(unittest.TestCase):
+    """Joint torque is not in the official observation, so only diagnosis sessions carry it."""
+
+    def first_frame(self, **kwargs):
+        session = Session("shirt", "top_long", 7, 5, io.StringIO(), timeout=3, **kwargs)
+        session.handle("/next_task", {})
+        worker = Thread(target=lambda: session.handle("/infer", {**observation(), "joint_effort": [0.1]*12}))
+        worker.start()
+        frame = session.handle("/actor/observe", {})
+        with session.changed:
+            session.finish("done")
+        worker.join(4)
+        return frame
+
+    def test_effort_is_absent_unless_asked_for(self):
+        self.assertNotIn("effort", self.first_frame())
+        self.assertEqual(self.first_frame(expose_effort=True)["effort"], [0.1]*12)
+
+
+class DemosAndTrialTest(unittest.TestCase):
+    POOL = {"pant_long": ["Trousers_A", "Trousers_B"], "top_long": ["Shirt_A"]}
+    DEMOS = {"pant_long": {"Trousers_B": [{"pose": [1, 2, 3, 0, 0, 0.5], "actions": [[0.25]*12]*3}]},
+             "pant_short": {"Unused": []}}
+
+    def serve(self, body, episodes=3, budget=4, **kwargs):
+        session = Session("Trousers_A", "pant_long", 0, budget, io.StringIO(), timeout=5, episodes=episodes,
+                          practice_pool=self.POOL, expose_checks=True, **kwargs)
+        with server_for(session, 0) as server:
+            listener = Thread(target=server.serve_forever)
+            listener.start()
+            simulator = Robot(server.simulator_url)
+            tasks = []
+
+            def simulate():
+                while True:
+                    task = simulator._post("/next_task", {})
+                    if task.get("shutdown"):
+                        return
+                    tasks.append(task)
+                    simulator._post("/reset", {})
+                    while not simulator._post("/infer", {**observation(), "check_distances": [1.0]}).get("stop"):
+                        pass
+
+            worker = Thread(target=simulate)
+            worker.start()
+            try:
+                return body(Robot(f"http://127.0.0.1:{server.server_port}"), tasks)
+            finally:
+                with session.changed:
+                    session.finish("done")
+                worker.join(5)
+                server.shutdown()
+                listener.join(5)
+
+    def test_demo_start_and_rows(self):
+        def body(robot, tasks):
+            robot.observe()
+            spec = robot.spec()
+            self.assertEqual(spec["demos"], {"pant_long": [[], [3]]})
+            self.assertNotIn("Trousers_B", json.dumps(spec))
+            with self.assertRaisesRegex(RuntimeError, "no such demonstration"):
+                robot.reset(category="pant_long", garment_index=0, demo=0)
+            with self.assertRaisesRegex(RuntimeError, "no such demonstration"):
+                robot.demo("top_long", 0, 0)
+            obs = robot.reset(category="pant_long", garment_index=1, demo=0)
+            self.assertEqual((obs["practice_garment_index"], obs["practice_demo"]), (1, 0))
+            self.assertEqual((tasks[-1]["garment_name"], tasks[-1]["initial_pose"]),
+                             ("Trousers_B", [1, 2, 3, 0, 0, 0.5]))
+            self.assertNotIn("reseed_garment_rng", tasks[-1])
+            rows = robot.demo("pant_long", 1, 0)
+            self.assertEqual(rows, [[0.25]*12]*3)
+            robot.submit(obs["frame"], rows)
+            after = robot.reset()
+            self.assertNotIn("practice_demo", after)
+            self.assertNotIn("initial_pose", tasks[-1])
+            self.assertEqual(robot.history()[-1]["demo"], 0)
+        self.serve(body, demos=self.DEMOS)
+
+    def test_sessions_without_demos_say_so(self):
+        def body(robot, tasks):
+            robot.observe()
+            self.assertNotIn("demos", robot.spec())
+            with self.assertRaisesRegex(RuntimeError, "no such demonstration"):
+                robot.reset(demo=0)
+        self.serve(body)
+
+    def test_trial_runs_the_module_and_reports(self):
+        def body(robot, tasks):
+            with TemporaryDirectory() as tmp:
+                package = Path(tmp, "trialwork")
+                package.mkdir()
+                (package / "__init__.py").write_text("")
+                (package / "fold.py").write_text(
+                    "from foldkit import Robot\nr = Robot()\nobs = r.observe()\n"
+                    "while not obs.get('done'):\n    obs = r.submit(obs['frame'], [obs['joints']] * 2)\n"
+                    "print('finished', obs['reason'])\n")
+                old = os.environ.get("PYTHONPATH")
+                os.environ["PYTHONPATH"] = os.pathsep.join([tmp, str(Path(__file__).resolve().parents[1])])
+                try:
+                    sheet = Path(tmp, "scratch", "trial.png")
+                    first = robot.trial(module="trialwork.fold", montage=sheet)
+                    second = robot.trial(category="top_long", module="trialwork.fold")
+                finally:
+                    if old is None:
+                        del os.environ["PYTHONPATH"]
+                    else:
+                        os.environ["PYTHONPATH"] = old
+                self.assertEqual((first["reason"], first["steps"], first["returncode"], first["episode"]),
+                                 ("budget", 4, 0, 0))
+                self.assertIn("finished budget", first["stdout"])
+                self.assertEqual(first["fold_checks"]["scored_step"], 0)
+                self.assertTrue(sheet.read_bytes().startswith(b"\x89PNG"))
+                self.assertEqual((second["episode"], second["practice_category"], second["reason"]),
+                                 (1, "top_long", "budget"))
+                self.assertEqual([row["reason"] for row in robot.history()], ["budget", "budget"])
+        self.serve(body)

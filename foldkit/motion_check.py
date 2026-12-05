@@ -294,7 +294,7 @@ def main():
     output.mkdir(mode=0o700, parents=True, exist_ok=False)
     with (output / "episode.jsonl").open("x") as log, (output / "sim.log").open("x") as sim_log:
         episode = Session(args.garment, args.kind, 0, LIFT_BUDGET if args.lift else BUDGET,
-                          log, episodes=2 if args.lift else 1)
+                          log, episodes=2 if args.lift else 1, expose_effort=True)
         with server_for(episode, 0) as server:
             url = f"http://127.0.0.1:{server.server_port}"
             env = dict(os.environ, LAUNDRY_SIM_URL=server.simulator_url)

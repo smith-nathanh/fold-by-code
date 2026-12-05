@@ -6,8 +6,11 @@ from pathlib import Path
 import sys
 import time
 
+from foldkit.client import Robot
+from foldkit.finalize import finalize
 from foldkit.harnesses import (
     SUPPORTED_HARNESSES,
+    _wrap_bwrap,
     default_model_for_harness,
     fatal_provider_error,
     run_harness,
@@ -47,7 +50,7 @@ async def main():
     run_preflight(workspace, sys.argv[1:], harness=harness, store_dir=store)
 
     eval_agent = os.environ.get("LAUNDRY_EVAL_AGENT") == "1"
-    will_consolidate = not eval_agent and os.environ.get("LAUNDRY_CONSOLIDATE", "1") != "0"
+    will_consolidate = not eval_agent and os.environ.get("LAUNDRY_CONSOLIDATE", "0") == "1"
     consolidate_reserve = (
         CONSOLIDATION_MAX_COST_USD
         if (will_consolidate and MAX_COST_USD > CONSOLIDATION_MAX_COST_USD + 1.0)
@@ -55,7 +58,9 @@ async def main():
     )
     actor_max_cost = round(MAX_COST_USD - consolidate_reserve, 2)
     deadline = time.time() + MAX_WALL_MINUTES * 60
-    actor_wall_seconds = (MAX_WALL_MINUTES - 15) * 60 if will_consolidate else MAX_WALL_MINUTES * 60
+    # Leave time inside the job's own limit for what follows the actor: the
+    # scripted hand-over (up to ~6 minutes of checks) or the consolidation turn.
+    actor_wall_seconds = (MAX_WALL_MINUTES - (15 if will_consolidate else 8)) * 60
     actor_deadline = time.time() + actor_wall_seconds
 
     api_key = sys.stdin.readline().strip()
@@ -71,13 +76,13 @@ async def main():
                          if p.name not in (".git", ".gitignore")]
         has_dev_report = (workspace / "DEV_REPORT.md").exists()
         dev_note = (
-            "DEV_REPORT.md summarizes the latest zero-shot validation pass rates across ALL FOUR "
-            "garment categories (`pant_short`, `pant_long`, `top_short`, `top_long`) and notes from "
-            "recent discarded rounds; read it before you act. Immediately after this session, an "
+            "DEV_REPORT.md gives, when there were earlier sessions, the zero-shot validation score of each across ALL "
+            "FOUR garment categories (`pant_short`, `pant_long`, `top_short`, `top_long`), and the "
+            "work/ commit each score belongs to; read it before you act. Immediately after this session, an "
             "automated zero-shot verifier will run `python -m work.fold` (1 episode per trial, "
             "600-step budget, NO category label, NO resets) across unseen garments from all four "
-            "categories, and will keep your library only if overall validation score improves "
-            "without regressing already-working categories. So `python -m work.fold` MUST "
+            "categories. The next session receives your library together with that score and "
+            "every earlier one. So `python -m work.fold` MUST "
             "auto-classify the garment from the overhead camera/depth and fold all four categories "
             "cleanly. "
             if has_dev_report else ""
@@ -105,26 +110,53 @@ async def main():
             )
             starts_mode = os.environ.get("LAUNDRY_STARTS", "same")
             if starts_mode == "practice_pool":
+                # The session may offer one category only (autoresearch --only).
+                every = ["pant_short", "pant_long", "top_short", "top_long"]
+                try:
+                    offered = [c for c in every if c in Robot().spec().get("practice_pool", {})] or every
+                except Exception:
+                    offered = every
+                names = ", ".join(f"`{c}`" for c in offered)
+                if len(offered) == 1:
+                    scope = (
+                        f"This is a practice session on one garment category, {names}, with varied random "
+                        "poses. Work on that category: `r.reset()` gives another garment and pose, "
+                        "`r.reset(garment_index=0..4)` picks a garment, and `r.reset(same_start=True)` "
+                        "retries a failed start. The other categories are not offered here but are still "
+                        "validated afterwards, so keep their code paths and the garment classifier working. "
+                    )
+                    finish = (
+                        f"Work systematically until `python -m work.fold` reliably folds {names} across "
+                        "varied poses well under 600 steps, without breaking the other categories, "
+                    )
+                else:
+                    scope = (
+                        f"This is an open multi-garment practice session across the garment categories "
+                        f"{names} with varied random poses. You choose what to practice: call "
+                        "`r.reset(category='pant_long')` (or another category, with optional "
+                        "`garment_index=0..4`) to switch garments in place (~5 s) with a fresh random "
+                        "pose, `r.reset()` for another garment/pose in the current category, or "
+                        "`r.reset(same_start=True)` to debug a failed start. "
+                    )
+                    finish = (
+                        "Work systematically until `python -m work.fold` reliably classifies and folds all "
+                        "four categories across varied poses well under 600 steps, "
+                    )
                 goal = (
-                    "Read TASK.md. This is an open multi-garment practice session across ALL FOUR "
-                    "garment categories (`pant_short`, `pant_long`, `top_short`, `top_long`) with "
-                    "varied random poses. Call r.spec() to see available categories (`practice_pool`), "
-                    "episodes, and retry limits. You choose what to practice: call "
-                    "`r.reset(category='pant_long')` (or `'pant_short'`, `'top_short'`, `'top_long'`, "
-                    "with optional `garment_index=0..4`) to switch garments in place (~5 s) with a "
-                    "fresh random pose, `r.reset()` for another garment/pose in the current category, "
-                    "or `r.reset(same_start=True)` to debug a failed start. During practice, "
+                    "Read TASK.md. " + scope +
+                    "Call r.spec() to see available categories (`practice_pool`), demonstrations "
+                    "(`demos`, when provided), episodes, and retry limits. Run whole attempts with "
+                    "`r.trial(...)` instead of writing your own trial loop. During practice, "
                     "`obs['practice_category']` tells you which category is on the table, but your "
                     "autonomous entrypoint `work/fold.py` (invoked with no CLI arguments as "
                     "`python -m work.fold`, connecting via `Robot()`) MUST NEVER rely on "
                     "`practice_category` — it will be graded blind across all four categories without "
                     "that key! Make sure `work/__init__.py` and `work/fold.py` exist and run cleanly "
-                    "via `python -m work.fold`. "
-                    "Work systematically until `python -m work.fold` reliably classifies and folds all "
-                    "four categories across varied poses well under 600 steps, pacing yourself by "
-                    "`obs['episodes_left']` and committing clean milestones to work/ as you go. Save "
-                    "lightweight fixtures for every category in work/fixtures/ and run offline regression "
-                    "tests before finishing. You may stop early once all four categories are solid and verified. "
+                    "via `python -m work.fold`. " + finish +
+                    "pacing yourself by `obs['episodes_left']` and committing clean milestones to work/ "
+                    "as you go. Save lightweight fixtures for every category you practice in "
+                    "work/fixtures/ and run offline regression tests before finishing. You may stop "
+                    "early once what this session offers is solid and verified. "
                 )
             elif starts_mode == "varied":
                 goal = (
@@ -182,6 +214,24 @@ async def main():
         print("Actor ended:", result.status, "usage:", result.usage, flush=True)
         if fatal:
             print("Actor hit a fatal provider error; skipping consolidation:", fatal, flush=True)
+
+        # Scripted hand-over, at no model cost and whatever state the actor ended
+        # in: the bridge's own episode log, scratch text logs, offline checks and
+        # a commit of work/. The optional LLM consolidation below is off by default.
+        if not eval_agent:
+            try:
+                episodes = Robot().history()
+            except Exception as exc:  # bridge already gone: keep the rest of the hand-over
+                print("Episode history unavailable:", repr(exc), flush=True)
+                episodes = None
+            try:
+                report = finalize(workspace, episodes, time.strftime("%Y%m%dT%H%M%SZ", time.gmtime()),
+                                  wrap=lambda cmd: _wrap_bwrap(cmd, workspace))
+                (workspace.parent / "finalize-result.json").write_text(json.dumps(report, indent=2))
+                print("Finalize:", json.dumps({k: v for k, v in report.items() if k != "checks"}),
+                      "checks:", [(c["cmd"], c["returncode"]) for c in report["checks"]], flush=True)
+            except Exception as exc:  # the session's result and spend must still be reported
+                print("Finalize failed:", repr(exc), flush=True)
 
         # Fail fast if a third-party CLI errored immediately at startup/auth before
         # doing any work, so autoresearch does not waste a full Dev eval.

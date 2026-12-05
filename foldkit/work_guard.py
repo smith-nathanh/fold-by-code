@@ -2,7 +2,7 @@
 
 During practice, every /actor/submit snapshots the non-test Python control files
 in work/ into an evaluator-owned store (and an optional initial baseline
-snapshot records inherited --prior-work so rolling back to champion stays valid).
+snapshot records inherited --prior-work so rolling back to the inherited library stays valid).
 After the agent and consolidator finish, `enforce` checks whether the final
 control files in work/ match ANY snapshot that actually executed on the
 simulator (or the initial baseline), reverting blind post-episode edits while

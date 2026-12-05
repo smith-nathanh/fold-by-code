@@ -116,7 +116,7 @@ def summarize_suite(episodes: list[dict], module: str, suite_name: str = "") -> 
     }
 
 
-def render_dev_report(summary: dict, failed_lessons: str = "") -> str:
+def render_dev_report(summary: dict) -> str:
     """Render a sanitized Dev validation report safe to share with the next Researcher.
 
     Deliberately omits garment filenames, Dev seeds/poses, and scorer internals.
@@ -167,9 +167,6 @@ def render_dev_report(summary: dict, failed_lessons: str = "") -> str:
     if not any_fail:
         lines.append("All validation trials folded cleanly!")
         lines.append("")
-
-    if failed_lessons.strip():
-        lines += ["## Lessons from recently discarded autoresearch rounds", "", failed_lessons.strip(), ""]
 
     return "\n".join(lines).rstrip() + "\n"
 
