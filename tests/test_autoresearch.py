@@ -232,7 +232,7 @@ class LoopTest(unittest.TestCase):
     def test_rounds_continue_from_the_latest_work_and_report_every_score(self):
         with TemporaryDirectory() as raw:
             tmp = Path(raw)
-            self.run_loop(tmp, "--max-rounds", "3", "--only", "pant_long")
+            self.run_loop(tmp, "--max-rounds", "3", "--only", "pant_long", "--note", "Replay a demo first.")
             state = json.loads((tmp / "run/state.json").read_text())
             self.assertEqual((state["completed_rounds"], state["total_cost_usd"]), (3, 7.5))
             self.assertEqual([h["only"] for h in state["history"]], ["pant_long"] * 3)
@@ -243,6 +243,7 @@ class LoopTest(unittest.TestCase):
             split = json.loads(Path(practice[0][practice[0].index("--train-split") + 1]).read_text())
             self.assertEqual(list(split["garments"]), ["pant_long"])
             report = (tmp / "run/round-03-dev-report.md").read_text()
+            self.assertTrue(report.startswith("## Note from the operator\n\nReplay a demo first.\n"))
             self.assertIn("| 1 | `pant_long` only |", report)
             self.assertIn("| 8/32 |", report)
             self.assertIn("| 12/32 |", report)

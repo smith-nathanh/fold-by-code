@@ -118,6 +118,9 @@ def main():
                         help="an existing Dev suite-summary.json for --initial-work, to skip scoring it again")
     parser.add_argument("--only", choices=list(CATEGORIES), default=None,
                         help="limit these sessions to one garment category (Dev still scores all four)")
+    parser.add_argument("--note", default=None,
+                        help="a message from you to the agent, put at the top of his DEV_REPORT.md "
+                             "(text, or @FILE to read it from a file)")
     parser.add_argument("--train-split", type=Path, required=True, help="path to splits/train.json")
     parser.add_argument("--dev-split", type=Path, required=True, help="path to splits/dev.json")
     parser.add_argument("--demos", type=Path, default=None,
@@ -147,6 +150,8 @@ def main():
     except ValueError as exc:
         parser.error(str(exc))
 
+    if args.note and args.note.startswith("@"):
+        args.note = Path(args.note[1:]).read_text()
     if args.initial_summary is not None and args.initial_work is None:
         parser.error("--initial-summary needs --initial-work")
 
@@ -258,6 +263,8 @@ def main():
                     "Validation still scores all four, so leave the other categories' code paths and "
                     "the garment classifier working.\n"
                 )
+            if args.note and args.note.strip():
+                report = f"## Note from the operator\n\n{args.note.strip()}\n\n" + report
             dev_report_path = run_dir / f"round-{round_idx:02d}-dev-report.md"
             dev_report_path.write_text(report)
 

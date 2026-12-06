@@ -116,6 +116,55 @@ def summarize_suite(episodes: list[dict], module: str, suite_name: str = "") -> 
     }
 
 
+# The competition's conditions per category, in scorer order: landmark pair and the
+# side of the threshold that passes. TASK.md ("What the scorer tests") has the same table.
+CONDITIONS = {
+    "top_long": [("p0–p4", "≤"), ("p2–p3", "≤"), ("p1–p5", "≤"), ("p0–p1", "≥"), ("p4–p5", "≥")],
+    "top_short": [("p0–p4", "≤"), ("p2–p3", "≤"), ("p1–p5", "≤"), ("p0–p1", "≥"), ("p4–p5", "≥")],
+    "pant_short": [("p0–p1", "≤"), ("p4–p5", "≤"), ("p0–p4", "≥"), ("p1–p5", "≥")],
+    "pant_long": [("p0–p4", "≤"), ("p0–p2", "≥"), ("p1–p3", "≥"), ("p1–p5", "≤")],
+}
+
+
+def failure_table(kind: str, fails: list[dict]) -> list[str]:
+    """One row per trial that did not fold: how it ended and the scorer's last reading."""
+    conditions = CONDITIONS.get(kind, [])
+    head = ["Trial", "Ended", "Steps"] + [f"{i}: {pair} {side} 1" for i, (pair, side) in enumerate(conditions, 1)]
+    rows = ["| " + " | ".join(head) + " |", "|" + "---|" * 3 + "---:|" * len(conditions)]
+    missed = [0] * len(conditions)
+    for idx, e in enumerate(fails, 1):
+        checks = e.get("checks") or {}
+        cells = []
+        for i in range(len(conditions)):
+            try:
+                value, ok = checks["distances"][i], checks["passed"][i]
+            except (KeyError, IndexError):
+                cells.append("–")
+                continue
+            missed[i] += not ok
+            cells.append(f"{value:.2f}" if ok else f"**{value:.2f} missed**")
+        rows.append(f"| {idx} | `{e.get('reason') or 'unknown'}` | {e.get('steps')} | " + " | ".join(cells) + " |")
+    read = sum(1 for e in fails if (e.get("checks") or {}).get("distances"))
+    if conditions and read:
+        rows.append("| **Missed in** | | | " + " | ".join(f"{n} of {read}" for n in missed) + " |")
+    return rows
+
+
+def failure_logs(fails: list[dict]) -> list[str]:
+    """What each failed trial's own process last printed, or its error."""
+    lines = []
+    for idx, e in enumerate(fails, 1):
+        if e.get("returncode", 0) != 0 and (e.get("stderr") or "").strip():
+            lines.append(f"- Trial {idx} exited with code {e.get('returncode')}: "
+                         + e["stderr"].strip().splitlines()[-1][:180])
+        elif (e.get("stdout") or "").strip():
+            out = [ln.strip() for ln in e["stdout"].strip().splitlines() if ln.strip()]
+            lines.append(f"- Trial {idx}: " + " ; ".join(out[-2:])[:180])
+        elif e.get("error"):
+            lines.append(f"- Trial {idx}: {e['error']}")
+    return lines
+
+
 def render_dev_report(summary: dict) -> str:
     """Render a sanitized Dev validation report safe to share with the next Researcher.
 
@@ -142,31 +191,28 @@ def render_dev_report(summary: dict) -> str:
             f"{c_med} | {stats['unstable']} | {stats['errors']} |"
         )
 
-    lines += ["", "## Failure diagnostics (anonymized, no held-out IDs)", ""]
+    lines += ["", "## Trials that did not fold", "",
+              "One table per category, one row per failed trial; trial numbers carry no garment or start "
+              "identity. The numbered columns are the scorer's conditions from TASK.md (\"What the scorer "
+              "tests\"). Each cell is the last reading before the trial ended, as distance ÷ threshold: a "
+              "\"≤ 1\" condition passes at 1.00 or below, a \"≥ 1\" condition at 1.00 or above. "
+              "\"Missed in\" counts the failed trials that missed each condition; a dash means the trial ended "
+              "before the scorer gave a reading.", ""]
     any_fail = False
-    for kind in summary.get("by_category", {}):
+    for kind, stats in summary.get("by_category", {}).items():
         fails = [e for e in summary.get("episodes", [])
                  if e.get("kind") == kind and e.get("reason") != "success"]
         if not fails:
             continue
         any_fail = True
-        lines.append(f"### `{kind}` ({len(fails)} failed)")
-        for idx, e in enumerate(fails[:6], 1):
-            reason = e.get("reason") or e.get("error") or "unknown"
-            steps = e.get("steps")
-            snippet = ""
-            if e.get("returncode", 0) != 0 and (e.get("stderr") or "").strip():
-                snippet = " | stderr: " + e["stderr"].strip().splitlines()[-1][:180]
-            elif (e.get("stdout") or "").strip():
-                out_lines = [ln.strip() for ln in e["stdout"].strip().splitlines() if ln.strip()]
-                snippet = " | last log: " + " ; ".join(out_lines[-2:])[:180]
-            lines.append(f"- Trial {idx}: `reason={reason}`, `steps={steps}`, `rc={e.get('returncode', 0)}`{snippet}")
-        if len(fails) > 6:
-            lines.append(f"- *(+{len(fails) - 6} more failures in `{kind}`)*")
+        lines += [f"### `{kind}`: {len(fails)} of {stats['total']} trials did not fold", ""]
+        lines += failure_table(kind, fails)
+        logs = failure_logs(fails)
+        if logs:
+            lines += ["", "Last lines each trial's `work.fold` printed:"] + logs
         lines.append("")
     if not any_fail:
-        lines.append("All validation trials folded cleanly!")
-        lines.append("")
+        lines += ["Every trial folded.", ""]
 
     return "\n".join(lines).rstrip() + "\n"
 
@@ -291,6 +337,7 @@ def run_task_batch(tasks: list[dict], *,
                     finally:
                         with session.changed:
                             session.actor_reset_allowed = True
+                            checks = dict(session.checks) if session.checks else None
                     try:
                         after = robot.observe()
                     except (RuntimeError, TimeoutError) as exc:
@@ -309,6 +356,8 @@ def run_task_batch(tasks: list[dict], *,
                     }
                     if err:
                         rec["error"] = err
+                    if checks and reason != "success":
+                        rec["checks"] = checks
                     results.append(rec)
                     if on_episode:
                         on_episode(rec)

@@ -34,6 +34,16 @@ SCORE_EVERY = 30
 TRAIL_EVERY = 60
 
 
+def official_conditions(count):
+    """How many of the simulator's conditions the competition's own checker tests.
+
+    The simulator we run appends three left-on-right proximity conditions for long
+    trousers (seven in all) and waits for them too. The competition's check_pant_long
+    has only the first four, so those four decide a trouser fold here.
+    """
+    return 4 if count == 7 else count
+
+
 def scored_step(step):
     """The step on which the scorer last computed the values seen at ``step``."""
     return 0 if step < SCORE_EVERY - 1 else step - (step + 1) % SCORE_EVERY
@@ -586,8 +596,9 @@ class Session:
                 if seen:
                     self.record(event="progress", step=self.steps, **seen)
                 if "check_status" in seen and self.episode_ended is None:
-                    self.checks = {"passed": [bool(x) for x in seen["check_status"]],
-                                   "distances": [float(x) for x in seen.get("check_distances") or []],
+                    count = official_conditions(len(seen["check_status"]))
+                    self.checks = {"passed": [bool(x) for x in seen["check_status"]][:count],
+                                   "distances": [float(x) for x in seen.get("check_distances") or []][:count],
                                    "scored_step": (self.steps if path == "/update_check_status"
                                                    else scored_step(self.steps))}
             if path == "/update_check_status":
@@ -635,6 +646,11 @@ class Session:
             if self.steps % TRAIL_EVERY == 0 and (not self.trail or self.trail[-1]["step"] != self.steps):
                 self.trail.append({"step": self.steps, "image": snapshot["images"]["top"]})
             self.last_observation = snapshot
+            if (self.checks is not None and len(data.get("check_status") or []) > len(self.checks["passed"])
+                    and all(self.checks["passed"])):
+                # The simulator is still waiting on conditions the competition does not test.
+                self.finish_episode("success")
+                return {"stop": True}
             if self.steps >= self.budget:
                 self.finish_episode("budget")
                 return {"stop": True}

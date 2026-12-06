@@ -109,7 +109,33 @@ A fold is judged automatically from where a few landmarks on the garment end up.
 | Long trousers | Lay one leg on top of the other. Then fold the ankles up to the waistband, so the trousers end at half length |
 | Shorts | Fold in half left to right so one leg lies on the other and the waistband corners meet. Do not shorten them |
 
-**Practice-only scorer feedback.** In practice sessions each observation, including the final frame of an episode, carries `obs["fold_checks"] = {"passed": [...], "distances": [...], "scored_step": n}`: one entry per condition the scorer tests for the garment on the table. The fold counts only when every condition passes at once. A distance is the scorer's own measurement for that condition; conditions do not share a threshold or a direction, and nothing here says what each one measures, so work that out by watching how the numbers move as you fold. The scorer runs only on every 30th step (steps 29, 59, 89, ...): between those steps the values are the last ones it computed, and `success` can only be declared on one of them. `scored_step` is the step the values were computed on (0 is the reading taken at reset), so compare it with `obs["step"]` to see how stale a reading is. On the final `success` frame it is the scoring step itself, one past that frame's `step`. `r.history()` keeps each finished episode's final `checks_passed`. Evaluation gives none of this: the key is absent there, so `work/fold.py` must never read it. The harness checks this when the session ends and reports any Python file in `work/`, outside `work/tests/` and files named `test_*.py` or `*_test.py`, that mentions `fold_checks`. Keep code that reads the checks in `scratch/` or in tests. Use it only to understand why a fold did not count and to fix the library.
+**Practice-only scorer feedback.** In practice sessions each observation, including the final frame of an episode, carries `obs["fold_checks"] = {"passed": [...], "distances": [...], "scored_step": n}`: one entry per condition the scorer tests for the garment on the table. The fold counts only when every condition passes at once. A distance is the scorer's own measurement for that condition divided by its threshold, so 1.0 is the pass line; the conditions and their directions are listed under "What the scorer tests" below, in the same order. The scorer runs only on every 30th step (steps 29, 59, 89, ...): between those steps the values are the last ones it computed, and `success` can only be declared on one of them. `scored_step` is the step the values were computed on (0 is the reading taken at reset), so compare it with `obs["step"]` to see how stale a reading is. On the final `success` frame it is the scoring step itself, one past that frame's `step`. `r.history()` keeps each finished episode's final `checks_passed`. Evaluation gives none of this: the key is absent there, so `work/fold.py` must never read it. The harness checks this when the session ends and reports any Python file in `work/`, outside `work/tests/` and files named `test_*.py` or `*_test.py`, that mentions `fold_checks`. Keep code that reads the checks in `scratch/` or in tests. Use it only to understand why a fold did not count and to fix the library.
+
+**What the scorer tests.** These are the competition's own conditions, in evaluation as in practice. Every garment has six landmark points fixed to its cloth, `p0` to `p5`. The scorer measures straight-line 3D distances between pairs of them and compares each with a threshold; the fold counts when every condition for the category passes on the same scoring step. Each threshold is a per-garment length multiplied by the garment's scale, so it differs from garment to garment; `fold_checks["distances"]` gives each distance divided by its threshold.
+
+| Category | Condition 1 | Condition 2 | Condition 3 | Condition 4 | Condition 5 |
+|---|---|---|---|---|---|
+| `top_long`, `top_short` | `p0`–`p4` at most | `p2`–`p3` at most | `p1`–`p5` at most | `p0`–`p1` at least | `p4`–`p5` at least |
+| `pant_short` | `p0`–`p1` at most | `p4`–`p5` at most | `p0`–`p4` at least | `p1`–`p5` at least | |
+| `pant_long` | `p0`–`p4` at most | `p0`–`p2` at least | `p1`–`p3` at least | `p1`–`p5` at most | |
+
+"At most" conditions bring two landmarks together: they pass when the ratio is 1.0 or less. "At least" conditions keep two landmarks apart, which means the cloth between them must stay flat and unbunched: they pass when the ratio is 1.0 or more. Nothing else is tested: not neatness, not where on the table the garment ends up, not whether the arms have let go.
+
+The landmarks sit in the same places on every garment of a category. `p0`, `p2`, `p4` are on one side of the garment and `p1`, `p3`, `p5` are the matching points on the other side.
+
+| Category | `p0`, `p1` | `p2`, `p3` | `p4`, `p5` |
+|---|---|---|---|
+| `top_long`, `top_short` | the two shoulders, either side of the collar | the two sleeve ends | the two corners of the bottom hem |
+| `pant_short` | the two ends of the waistband | the two outer edges at hip height (not tested) | the two leg hems |
+| `pant_long` | the two ends of the waistband | the two knees | the two ankle cuffs |
+
+So in plain terms:
+
+- **Tops:** each bottom hem corner is brought up to the shoulder on its own side, the two sleeve ends are brought together, and the shoulders stay apart from each other, as do the hem corners.
+- **Shorts:** the two ends of the waistband are brought together and so are the two leg hems, while on each side the waistband stays its full distance from the leg hem.
+- **Long trousers:** on each leg the ankle cuff is brought up to the waistband end on its own side, while the knee stays its full distance from that waistband end. No condition compares one leg with the other.
+
+Which side is which on the table, and how each threshold compares with the garment's size, you can read from the reset reading (`scored_step` 0, garment lying flat) and by moving one part of the cloth and watching which ratios change. Write what you establish in `work/STATE.md`.
 
 When the fold is judged complete the episode ends with a done response whose reason is `success`. That happens on the first scoring step where every condition passes at once, whether or not the arms still hold the cloth, and nothing after that step is judged. So a fold needs only to be in place on one scoring step: time the finish to reach it with steps to spare, and hold the finished pose across the next scoring step instead of releasing and retreating first if the release tends to disturb the cloth.
 
@@ -137,7 +163,7 @@ Your job in this session is to build and harden a reusable, camera-driven foldin
 - `work/__init__.py` and `work/fold.py` MUST exist and be runnable directly via `python -m work.fold`.
 - `work.fold` must automatically classify the garment from camera/depth observations, complete a clean fold well under 600 steps (ideally 200–450 steps), and **never** call `r.reset()` or read `obs["practice_category"]`.
 - `work.fold` must keep working until the episode ends: when a finished fold crosses a scoring step without `success`, it re-observes and corrects the fold with the steps that remain. Returning while `remaining` is still large and the episode is still open throws those steps away.
-- If `DEV_REPORT.md` is present in this directory, read it before acting. It gives the zero-shot validation score of every earlier session per category, the `work/` commit each score belongs to, and how the latest failures ended.
+- If `DEV_REPORT.md` is present in this directory, read it before acting. It gives the zero-shot validation score of every earlier session per category, the `work/` commit each score belongs to, and, for each trial of the latest validation that did not fold, how it ended and the scorer's last reading of every condition (the same distance ÷ threshold ratios as `fold_checks`).
 
 Keep the workspace split cleanly by purpose:
 

@@ -796,6 +796,30 @@ class FoldChecksTest(unittest.TestCase):
         end = session.handle("/actor/observe", {})
         return frame, mid, end, session.handle("/actor/history", {})["episodes"]
 
+    def test_long_trousers_fold_on_the_official_four_conditions(self):
+        session = Session("trousers", "pant_long", 7, 5, io.StringIO(), timeout=3, episodes=2, expose_checks=True)
+
+        def simulate():
+            session.handle("/next_task", {})
+            session.handle("/reset", {})
+            flat = {**observation(), "check_status": [0, 1, 1, 0, 1, 0, 0], "check_distances": [3, 1.4, 1.4, 3, .5, 2, 2]}
+            session.handle("/infer", flat)
+            folded = {**observation(), "check_status": [1, 1, 1, 1, 1, 0, 1],
+                      "check_distances": [.9, 1.2, 1.1, .8, .5, 1.3, .7]}
+            self.stop = session.handle("/infer", folded)
+
+        worker = Thread(target=simulate)
+        worker.start()
+        frame = session.handle("/actor/observe", {})
+        self.assertEqual(frame["fold_checks"]["passed"], [False, True, True, False])
+        session.handle("/actor/submit", {"frame": frame["frame"], "targets": [[0]*12]})
+        worker.join(4)
+        end = session.handle("/actor/observe", {})
+        self.assertEqual(self.stop, {"stop": True})
+        self.assertEqual(end["reason"], "success")
+        self.assertEqual(end["fold_checks"]["distances"], [.9, 1.2, 1.1, .8])
+        self.assertEqual(session.handle("/actor/history", {})["episodes"][0]["checks_passed"], [True] * 4)
+
     def test_practice_sees_checks_on_every_frame_and_in_history(self):
         frame, mid, end, history = self.run_episode(expose_checks=True)
         self.assertEqual(frame["fold_checks"], {"passed": [True, False, False], "distances": [0.5, 1.5, 2.0],
