@@ -8,7 +8,7 @@
 
 | | |
 |---|---|
-| Status | Round 1 complete: `15/32` on Dev, `pant_long` `0/8`, **\$7.32**. Round 2 not yet launched. |
+| Status | Two rounds complete: `20/32` on Dev, `pant_long` `3/8`, **\$15.86** total. Round 3 not launched. |
 | Code | `9d19c89` |
 | Researcher | `claude-fable-5-2` (medium reasoning), `rho-agent` |
 | Verifier | Zero-shot `python -m work.fold` on `splits/dev.json` (32 trials, 8 per category, 600-step cap, no model cost) |
@@ -64,11 +64,12 @@ Later rounds: the same command with `--max-rounds` raised by one.
 
 ## Results
 
-Run directory: `results/e010-fable-scratch/` (Jobs 49–50, 2026-12-06 UTC).
+Run directory: `results/e010-fable-scratch/` (Jobs 49–52, 2026-12-06 and 12-07 UTC).
 
 | Round | Jobs (Practice / Dev) | `work/` commit | Dev overall | `pant_short` | `pant_long` | `top_short` | `top_long` | Unstable | Spend |
 |---:|---|---|---:|---:|---:|---:|---:|---:|---:|
 | 1 | Job 49 / Job 50 | `7ee716f` | `15/32` | `8/8` | `0/8` | `1/8` | `6/8` | 0 | \$7.32 |
+| 2 | Job 51 / Job 52 | `49b2133` | `20/32` | `8/8` | `3/8` | `2/8` | `7/8` | 0 | \$8.54 |
 
 ### Round 1
 
@@ -88,3 +89,15 @@ The Dev report's per-trial readings were blank: the bridge cleared the last read
 ### Changes prepared for round 2
 
 The task prompt now describes garment outcomes and scorer conditions without prescribing a sequence of motions. The researcher can opt into lossless review of a Train attempt or demonstration replay before resetting, inspect any recorded step from all three cameras with raw overhead depth, and compare it with the scored-step timeline. The practice prompt also calls out same-start comparisons followed by fresh-start verification. These changes postdate the round 1 results above.
+
+### Round 2
+
+Ran with the round 1 Dev readings, the fold table removed from `TASK.md`, and attempt review available (`5514f77`). He used all 48 episodes in 91 minutes, 40 of them on long trousers: 9 folds, 10 full-length failures and 20 attempts he ended partway, plus one demonstration replay. He used attempt review (`r.trial(review=True)` three times, `r.record_review()` five times) and made no same-start retries.
+
+- **Trousers: a per-leg fold replaced the stack.** Near cuff carried to its waistband end; far leg pulled toward the robots; far cuff carried to its waistband end. Every grasp holds one leg. His notes list the two-layer pinch as a dead end after four more variants ("one of the two legs is lost in ~80 % of tries").
+- **Dev `pant_long` `0/8` to `3/8`,** all three on the second Dev garment (329, 329 and 569 steps). The five failures are near misses: the far cuff lands short of its waistband end in four (1.28, 1.38, 1.70, 2.14) and the near cuff in two (1.10, 1.17). Neither knee condition was missed. In the videos (Dev episodes 8, 9, 12, 13) the sequence is the same in folds and failures; in the failures the last carry stops short and the cuff lies past the waistband.
+- **His diagnosis matches the Dev table.** The right arm cannot carry a cuff far enough when the waistband lies beyond about x = −0.19 without bunching the knee; his drag to move the garment first gains only 2–5 cm. His shipped variant scored 1 of 4 in practice, the one before it 2 of 4.
+- **Still no correction of a near miss.** One repair pass at most; failures hold still from about step 330.
+- **Other categories were left alone.** `top_short` `2/8` and `top_long` `7/8` are unchanged code apart from the retreat after release; the movement from round 1 is within the noise.
+
+Against the targets: `pant_long` `3/8` is one short of `4/8`, and `20/32` is two short of `22/32`. The stop rule does not apply: the stacked design is gone.
