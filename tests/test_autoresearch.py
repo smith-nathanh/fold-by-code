@@ -14,6 +14,7 @@ from foldkit.autoresearch import (
 from foldkit.eval_suite import (
     group_tasks_by_garment,
     load_suite,
+    render_dev_output,
     render_dev_report,
     summarize_suite,
 )
@@ -66,6 +67,12 @@ class EvalSuiteTest(unittest.TestCase):
         self.assertNotIn("Top_Long_Unseen_0", report)
         self.assertNotIn("1001", report)
         self.assertNotIn("9001", report)
+        output = render_dev_output(summary)
+        self.assertIn("lift {'left': 400, 'right': 300}\ncarried {'left': 0, 'right': 1}", output)
+        self.assertIn("`pant_short` trial 1 that folded", output)
+        self.assertIn("ValueError: no reachable pick", output)
+        for leak in ("Pant_Short_Seen_5", "Top_Long_Unseen_0", "1001", "9001"):
+            self.assertNotIn(leak, output)
 
 
 class AutoresearchLogicTest(unittest.TestCase):

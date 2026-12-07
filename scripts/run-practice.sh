@@ -35,6 +35,9 @@ cp foldkit/harnesses.py foldkit/finalize.py "$actor_dir/workspace/foldkit/"
 if [[ ${LAUNDRY_HAS_DEV_REPORT:-0} == 1 && -f dev-report.md ]]; then
   cp dev-report.md "$actor_dir/workspace/DEV_REPORT.md"
 fi
+if [[ ${LAUNDRY_HAS_DEV_OUTPUT:-0} == 1 && -f dev-output.md ]]; then
+  cp dev-output.md "$actor_dir/workspace/DEV_OUTPUT.md"
+fi
 # Install actor Python environment and selected coding-agent harness.
 harness="${LAUNDRY_HARNESS:-rho-agent}"
 export UV_PYTHON_INSTALL_DIR="$actor_dir/python" UV_LINK_MODE=copy

@@ -158,7 +158,7 @@ Your job in this session is to build and harden a reusable, camera-driven foldin
 - `work/__init__.py` and `work/fold.py` MUST exist and be runnable directly via `python -m work.fold`.
 - `work.fold` must automatically classify the garment from camera/depth observations, complete a clean fold well under 600 steps (ideally 200–450 steps), and **never** call `r.reset()` or read `obs["practice_category"]`.
 - `work.fold` must keep working until the episode ends: when a finished fold crosses a scoring step without `success`, it re-observes and corrects the fold with the steps that remain. Returning while `remaining` is still large and the episode is still open throws those steps away.
-- If `DEV_REPORT.md` is present in this directory, read it before acting. It gives the zero-shot validation score of every earlier session per category, the `work/` commit each score belongs to, and, for each trial of the latest validation that did not fold, how it ended and the scorer's last reading of every condition (the same distance ÷ threshold ratios as `fold_checks`).
+- If `DEV_REPORT.md` is present in this directory, read it before acting. It gives the zero-shot validation score of every earlier session per category, the `work/` commit each score belongs to, and, for each trial of the latest validation that did not fold, how it ended and the scorer's last reading of every condition (the same distance ÷ threshold ratios as `fold_checks`). `DEV_OUTPUT.md`, when present, holds everything `python -m work.fold` printed in every trial of that validation, folded or not, under the same trial numbers, so whatever your library prints there comes back to you.
 
 Keep the workspace split cleanly by purpose:
 

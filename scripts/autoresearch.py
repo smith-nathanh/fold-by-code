@@ -39,7 +39,7 @@ from foldkit.autoresearch import (
     only_split,
     render_history,
 )
-from foldkit.eval_suite import CATEGORIES, render_dev_report
+from foldkit.eval_suite import CATEGORIES, render_dev_output, render_dev_report
 from foldkit.harnesses import SUPPORTED_HARNESSES, default_model_for_harness, validate_harness_model_pair
 
 
@@ -267,6 +267,9 @@ def main():
                 report = f"## Note from the operator\n\n{args.note.strip()}\n\n" + report
             dev_report_path = run_dir / f"round-{round_idx:02d}-dev-report.md"
             dev_report_path.write_text(report)
+            dev_output_path = run_dir / f"round-{round_idx:02d}-dev-output.md"
+            if history:
+                dev_output_path.write_text(render_dev_output(history[-1]["summary"]))
 
             cap = max(1.0, min(args.max_cost_per_round, args.max_total_cost - state["total_cost_usd"]))
             seed_base = 100 + ((round_idx - 1) * 100) % 800
@@ -285,6 +288,8 @@ def main():
             ]
             if report:
                 submit_args += ["--dev-report", str(dev_report_path)]
+            if history:
+                submit_args += ["--dev-output", str(dev_output_path)]
             if args.demos is not None:
                 submit_args += ["--demos", str(args.demos)]
             if args.harness_cmd:

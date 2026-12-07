@@ -165,6 +165,44 @@ def failure_logs(fails: list[dict]) -> list[str]:
     return lines
 
 
+def render_dev_output(summary: dict) -> str:
+    """Everything each Dev trial's own process printed, for the next Researcher.
+
+    Trials are grouped by category and outcome; failed trials carry the same
+    numbers as the tables in the Dev report. No garment names, seeds or order.
+    """
+    lines = [f"# What `python -m {summary['module']}` printed in each validation trial", "",
+             "The complete stdout and stderr of your own program, one block per trial. Failed trials have "
+             "the same numbers as the tables in DEV_REPORT.md; folded trials are numbered separately. "
+             "Trial numbers carry no garment or start identity.", ""]
+    for kind in summary.get("by_category", {}):
+        eps = [e for e in summary.get("episodes", []) if e.get("kind") == kind]
+        for label, group in (("did not fold", [e for e in eps if e.get("reason") != "success"]),
+                             ("folded", [e for e in eps if e.get("reason") == "success"])):
+            for idx, e in enumerate(group, 1):
+                lines += [f"## `{kind}` trial {idx} that {label}: `{e.get('reason')}` at step {e.get('steps')}", ""]
+                for name in ("stdout", "stderr"):
+                    text = (e.get(name) or "").strip("\n")
+                    if text:
+                        lines += [f"{name}:", "", "```", text, "```", ""]
+                if e.get("error"):
+                    lines += [f"harness: {e['error']}", ""]
+                if not ((e.get("stdout") or "").strip() or (e.get("stderr") or "").strip() or e.get("error")):
+                    lines += ["(printed nothing)", ""]
+    return "\n".join(lines).rstrip() + "\n"
+
+
+MAX_OUTPUT = 20_000
+
+
+def _clip(text: str) -> str:
+    """Keep a trial's whole output; only a runaway one loses its middle."""
+    if len(text) <= MAX_OUTPUT:
+        return text
+    half = MAX_OUTPUT // 2
+    return text[:half] + f"\n... {len(text) - MAX_OUTPUT} characters omitted ...\n" + text[-half:]
+
+
 def render_dev_report(summary: dict) -> str:
     """Render a sanitized Dev validation report safe to share with the next Researcher.
 
@@ -209,7 +247,8 @@ def render_dev_report(summary: dict) -> str:
         lines += failure_table(kind, fails)
         logs = failure_logs(fails)
         if logs:
-            lines += ["", "Last lines each trial's `work.fold` printed:"] + logs
+            lines += ["", "Last lines each trial's `work.fold` printed (everything it printed is in "
+                      "DEV_OUTPUT.md under the same trial numbers):"] + logs
         lines.append("")
     if not any_fail:
         lines += ["Every trial folded.", ""]
@@ -239,14 +278,14 @@ def _run_module_cmd(actor_python: Path, workspace: Path, module: str, url: str,
         ]
         proc = subprocess.run(cmd, capture_output=True, text=True)
         err = f"module timed out after {timeout}s" if proc.returncode == 124 else None
-        return proc.returncode, proc.stdout[-2000:], proc.stderr[-2000:], err
+        return proc.returncode, _clip(proc.stdout), _clip(proc.stderr), err
     env = dict(os.environ, LAUNDRY_URL=url, OPENBLAS_NUM_THREADS="1")
     try:
         proc = subprocess.run(
             [str(actor_python), "-m", module],
             cwd=str(workspace), env=env, capture_output=True, text=True, timeout=timeout,
         )
-        return proc.returncode, proc.stdout[-2000:], proc.stderr[-2000:], None
+        return proc.returncode, _clip(proc.stdout), _clip(proc.stderr), None
     except subprocess.TimeoutExpired as exc:
         return -1, "", "", f"module timed out after {exc.timeout}s"
 
@@ -440,6 +479,7 @@ def main():
         summary = summarize_suite(all_episodes, args.module, suite_name)
         (args.output / "suite-summary.json").write_text(json.dumps(summary, indent=2))
         (args.output / "dev-report.md").write_text(render_dev_report(summary))
+        (args.output / "dev-output.md").write_text(render_dev_output(summary))
 
     print(
         f"Running zero-shot suite '{suite_name}' ({len(ordered_tasks)} episodes across {len(groups)} garments, "

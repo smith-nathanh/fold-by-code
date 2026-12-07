@@ -63,6 +63,8 @@ def main():
                         help="run a frozen work/ Python module zero-shot across starts (no LLM; requires --prior-work)")
     parser.add_argument("--eval-suite", type=Path,
                         help="multi-garment JSON suite manifest for zero-shot --eval-module (no LLM)")
+    parser.add_argument("--dev-output", type=Path,
+                        help="optional DEV_OUTPUT.md: everything the library printed in each Dev trial")
     parser.add_argument("--dev-report", type=Path,
                         help="optional sanitized DEV_REPORT.md to hand to a practice Researcher session")
     parser.add_argument("--eval-agent", action="store_true",
@@ -186,6 +188,8 @@ def main():
             mode = "practice-prior-work"
         if args.dev_report:
             shutil.copy(args.dev_report, stage / "dev-report.md")
+        if args.dev_output:
+            shutil.copy(args.dev_output, stage / "dev-output.md")
         if args.train_split:
             shutil.copy(args.train_split, stage / "train-split.json")
         if args.demos:
@@ -222,6 +226,7 @@ def main():
                           "LAUNDRY_CONSOLIDATE": "1" if args.consolidate and not args.no_consolidate else "0",
                           "LAUNDRY_EVAL_MODULE": args.eval_module or "",
                           "LAUNDRY_HAS_DEV_REPORT": "1" if args.dev_report else "0",
+                          "LAUNDRY_HAS_DEV_OUTPUT": "1" if args.dev_output else "0",
                           "LAUNDRY_PRACTICE_POOL": "1" if args.train_split else "0",
                           "LAUNDRY_HAS_DEMOS": "1" if args.demos else "0",
                           "LAUNDRY_SEED_BASE": str(args.seed_base),

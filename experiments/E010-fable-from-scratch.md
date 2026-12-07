@@ -8,7 +8,7 @@
 
 | | |
 |---|---|
-| Status | Two rounds complete: `20/32` on Dev, `pant_long` `3/8`, **\$15.86** total. Round 3 not launched. |
+| Status | Three rounds complete: `22/32` on Dev, `pant_long` `6/8`, **\$19.79** total. Both targets met in round 3. |
 | Code | `9d19c89` |
 | Researcher | `claude-fable-5-2` (medium reasoning), `rho-agent` |
 | Verifier | Zero-shot `python -m work.fold` on `splits/dev.json` (32 trials, 8 per category, 600-step cap, no model cost) |
@@ -60,16 +60,18 @@ Later rounds: the same command with `--max-rounds` raised by one.
 
 - **Dev is noisy.** Unchanged tops code has scored between `9/16` and `13/16`. A category moving by two or three trials is not evidence. `pant_long` going from `1/8` to `4/8` or more would be; `1/8` to `2/8` would not.
 - **Round 1 may score below E007a** even with a better design: he is rebuilding perception, grasping and four folds in one session.
+- **Dev is a validation set, not a held-out one.** He receives his Dev scores and readings every round and, from round 4, everything his program printed there. The sealed Test split (`splits/test.json`) is the generalisation measure and has not been run for E010.
 - **Shorts and tops demonstrations were sampled, not all replayed.** 10 of 11 sampled replays folded (Jobs 45–48), at least two of three in every category.
 
 ## Results
 
-Run directory: `results/e010-fable-scratch/` (Jobs 49–52, 2026-12-06 and 12-07 UTC).
+Run directory: `results/e010-fable-scratch/` (Jobs 49–54, 2026-12-06 and 12-07 UTC).
 
 | Round | Jobs (Practice / Dev) | `work/` commit | Dev overall | `pant_short` | `pant_long` | `top_short` | `top_long` | Unstable | Spend |
 |---:|---|---|---:|---:|---:|---:|---:|---:|---:|
 | 1 | Job 49 / Job 50 | `7ee716f` | `15/32` | `8/8` | `0/8` | `1/8` | `6/8` | 0 | \$7.32 |
 | 2 | Job 51 / Job 52 | `49b2133` | `20/32` | `8/8` | `3/8` | `2/8` | `7/8` | 0 | \$8.54 |
+| 3 | Job 53 / Job 54 | `9ab22df` | `22/32` | `8/8` | `6/8` | `2/8` | `6/8` | 0 | \$3.93 |
 
 ### Round 1
 
@@ -101,3 +103,26 @@ Ran with the round 1 Dev readings, the fold table removed from `TASK.md`, and at
 - **Other categories were left alone.** `top_short` `2/8` and `top_long` `7/8` are unchanged code apart from the retreat after release; the movement from round 1 is within the noise.
 
 Against the targets: `pant_long` `3/8` is one short of `4/8`, and `20/32` is two short of `22/32`. The stop rule does not apply: the stacked design is gone.
+
+### Round 3
+
+Same setup as round 2. He used 32 of 48 episodes in 86 of 142 minutes and \$3.93 of \$15, and stopped saying "time and spend ran out". Neither had: he cannot see his spend, and E009 round 1 ended the same way. The simulator stalled on reset twice (121 s each) and restarted.
+
+- **He worked on tops first this time.** 14 short-top attempts (11 folds), 7 long-top (3), 7 long-trouser (1), 1 shorts (1), plus three zero-step resets. The tops body fold now overshoots and comes back so the hem is laid forward, the long/short classifier also uses how much of its bounding box the cloth fills, and a missed sleeve or one-sided body fold is redone once.
+- **Trousers: the cuff is now grasped from the robot side, not from the cuff end.** His note: with the old grasp no drop point brought the ankle within threshold without bunching the knee. In practice this folded 1 of 7 and he reported trousers as "still weak".
+- **Dev `pant_long` `3/8` to `6/8`, three of four on each Dev garment.** One failure is a cuff short at 1.45 with everything else passing. The other (Dev episode 11) is a wad: the two-arm sideways drag crumples the garment before the leg folds start, and both knee conditions end far below threshold (0.41, 0.17). Dev episode 9 shows the same sequence without the drag folding cleanly by step 329.
+- **Dev `top_short` stayed at `2/8` against 11 of 14 in practice.** Right shoulder to hem (condition 3) was missed in 4 of 6 and sleeve ends together (condition 2) in 3 of 6. In Dev episode 16 the body fold leaves one side of the hem behind and the garment then lies untouched from about step 300. The practice-to-Dev gap on short tops is unchanged since round 1.
+- **`top_long` `6/8`,** both failures on sleeve ends together (2.08, 2.13).
+- **Near-miss correction is partial.** Tops now get one repair; all ten failed trials still ran to step 600.
+
+Against the targets: `pant_long` `6/8` (target `4/8`) and `22/32` (target `22/32`). Trousers went `0/8`, `3/8`, `6/8` over three rounds, each with a design change visible in the videos, which is more than the run-to-run variation seen on unchanged code. The overall score only equals E007a's best, because short tops are `2/8` here against `6–8/8` there.
+
+### Changes prepared for round 4
+
+The Dev report showed only the last two lines each failed trial printed. From round 4 he receives `DEV_OUTPUT.md`: the complete output of `python -m work.fold` for every Dev trial, folded or not, with failed trials numbered as in the report. The suite now keeps up to 20,000 characters per trial (was the last 2,000). On the round 3 short tops this output shows the body fold ending 0.22–0.28 deep on the failures against 0.18–0.20 on the folds, and his body-fold repair check finding nothing to redo on every failed trial.
+
+### Not resolved
+
+- Short tops fold on the practice garments and not on the Dev ones.
+- He stops early believing his budget is spent.
+- Which of the round 2 changes (Dev readings, removing the fold table, attempt review) mattered.
