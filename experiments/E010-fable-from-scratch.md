@@ -8,7 +8,7 @@
 
 | | |
 |---|---|
-| Status | Designed, not yet launched. |
+| Status | Round 1 complete: `15/32` on Dev, `pant_long` `0/8`, **\$7.32**. Round 2 not yet launched. |
 | Code | `9d19c89` |
 | Researcher | `claude-fable-5-2` (medium reasoning), `rho-agent` |
 | Verifier | Zero-shot `python -m work.fold` on `splits/dev.json` (32 trials, 8 per category, 600-step cap, no model cost) |
@@ -60,12 +60,27 @@ Later rounds: the same command with `--max-rounds` raised by one.
 
 - **Dev is noisy.** Unchanged tops code has scored between `9/16` and `13/16`. A category moving by two or three trials is not evidence. `pant_long` going from `1/8` to `4/8` or more would be; `1/8` to `2/8` would not.
 - **Round 1 may score below E007a** even with a better design: he is rebuilding perception, grasping and four folds in one session.
-- **The new trouser scoring is unit-tested only.** The first trouser episode in which the official four pass and the fork's extra three do not will be its first real use; check that it ends with `success`.
 - **Shorts and tops demonstrations were sampled, not all replayed.** 10 of 11 sampled replays folded (Jobs 45–48), at least two of three in every category.
 
 ## Results
 
-*(to be filled in after each round)*
+Run directory: `results/e010-fable-scratch/` (Jobs 49–50, 2026-12-06 UTC).
 
 | Round | Jobs (Practice / Dev) | `work/` commit | Dev overall | `pant_short` | `pant_long` | `top_short` | `top_long` | Unstable | Spend |
 |---:|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | Job 49 / Job 50 | `7ee716f` | `15/32` | `8/8` | `0/8` | `1/8` | `6/8` | 0 | \$7.32 |
+
+### Round 1
+
+He used all 48 episodes in 71 minutes and rebuilt perception, a grasp primitive and four folds. Practice folds with any version of the code: `pant_short` 4 of 4, `top_short` 5 of 9, `top_long` 4 of 9, `pant_long` 2 of 9.
+
+- **Trousers: the same design as E007a.** Step 1 lays the far leg on the near leg; step 2 slides the right arm under the stacked ankles and carries them to the waistband. His notes say the scorer does not need the legs stacked, "but the right arm is the only one that reaches the ankles, so we stack first".
+- **Trouser Dev failure: one ankle never moves.** Condition 4 (`p1–p5`) was missed in 8 of 8 trials, at 3.1–3.5 in six of them, which is the flat-garment value. Condition 3 (`p1–p3`) was missed in 6 of 8 (0.78–0.98) and condition 1 in 4 of 8 (1.08–1.73). In practice he saw the same thing on garments 1–3 and changed the grasp three times.
+- **His own next step is a per-leg fold.** `STATE.md` lists: check from depth that both cuffs rose and re-grasp the one that stayed, "or avoid stacking altogether" and carry each ankle on its own.
+- **Short tops: `1/8` on Dev against 5 of 9 in practice.** Classification was correct in all 32 trials. The Dev short tops are a different shape from the practice ones (width ÷ depth about 0.95 against 1.3–1.5). Sleeve ends together (condition 2) was missed in 5 of 7 and right shoulder to hem (condition 3) in 6 of 7.
+- **No correction of a near miss.** After the first fold the code repeats a step only if the garment's outline did not shrink; otherwise it holds still to step 600. All 17 failed trials ran to step 600; four of them repeated one step, the rest held still.
+- **Official-four scoring confirmed on the simulator.** Practice episode 23 ended `success` with the four official conditions passed and two of the fork's extra three not.
+
+### Harness bug found in round 1
+
+The Dev report's per-trial readings were blank: the bridge cleared the last reading when an episode ended, before the Dev suite read it. Fixed (`final_checks` in `foldkit/bridge.py`, read in `foldkit/eval_suite.py`). Round 1's readings were rebuilt from Job 50's episode log into `round-01-summary.json`, so the round 2 report will show them.

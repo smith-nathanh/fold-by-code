@@ -144,6 +144,7 @@ class Session:
         # distances. Off for every evaluation, where work.fold must fold blind.
         self.expose_checks = bool(expose_checks)
         self.checks = None  # latest {"passed", "distances", "scored_step"} from the simulator
+        self.final_checks = None  # the last reading of the episode that most recently ended
         # Diagnosis only: joint torque is not in the official observation, so a
         # library built on it could not run under the competition's evaluator.
         self.expose_effort = bool(expose_effort)
@@ -269,7 +270,7 @@ class Session:
                 row["checks_passed"] = list(self.checks["passed"])
             self.history.append(row)
             self.episode_digest = None
-            self.checks = None
+            self.final_checks, self.checks = self.checks, None
             self._schedule_video_encode(self.episode)
         elif session_over and self.episode_ended == "reset":
             # Surface simulator crashes/exits that happen mid-reset instead of

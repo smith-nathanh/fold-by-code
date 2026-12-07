@@ -337,7 +337,6 @@ def run_task_batch(tasks: list[dict], *,
                     finally:
                         with session.changed:
                             session.actor_reset_allowed = True
-                            checks = dict(session.checks) if session.checks else None
                     try:
                         after = robot.observe()
                     except (RuntimeError, TimeoutError) as exc:
@@ -346,6 +345,9 @@ def run_task_batch(tasks: list[dict], *,
                         break
                     done = bool(after.get("done"))
                     reason = after.get("reason") if done else "not_folded"
+                    with session.changed:
+                        # An ended episode has moved its last reading to final_checks.
+                        checks = session.final_checks if done else session.checks
                     steps = after.get("targets_issued") if done else after.get("step")
                     rec = {
                         "garment": garment, "kind": kind, "seed": task["seed"],

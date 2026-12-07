@@ -819,6 +819,9 @@ class FoldChecksTest(unittest.TestCase):
         self.assertEqual(end["reason"], "success")
         self.assertEqual(end["fold_checks"]["distances"], [.9, 1.2, 1.1, .8])
         self.assertEqual(session.handle("/actor/history", {})["episodes"][0]["checks_passed"], [True] * 4)
+        # The Dev report reads the last reading after the episode has ended.
+        self.assertIsNone(session.checks)
+        self.assertEqual(session.final_checks["distances"], [.9, 1.2, 1.1, .8])
 
     def test_practice_sees_checks_on_every_frame_and_in_history(self):
         frame, mid, end, history = self.run_episode(expose_checks=True)
