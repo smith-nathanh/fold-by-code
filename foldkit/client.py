@@ -118,8 +118,17 @@ class Robot:
         """Overhead frames kept every 60 steps of the current or last episode: [{"step", "image"}]."""
         return self._post("/actor/trail", {})["frames"]
 
+    def record_review(self):
+        """Enable lossless recording on the paused first frame of a Train attempt."""
+        obs = self.observe()
+        return self._post("/actor/review", {"episode": obs["episode"], "record": True})
+
+    def review(self, episode, step=None):
+        """Read a Train recording's score timeline or one original sensor frame."""
+        return self._post("/actor/review", {"episode": episode, "step": step})
+
     def trial(self, category=None, garment_index=None, same_start=False, module="work.fold",
-              montage=None, timeout=None):
+              montage=None, timeout=None, review=False):
         """Run one whole attempt of ``python -m module`` and report how it went.
 
         Starts a new episode unless the current one is untouched and nothing else
@@ -142,6 +151,8 @@ class Robot:
             return {"reason": obs.get("reason"), "steps": 0, "error": "the episode did not start"}
         result = {key: obs[key] for key in ("episode", "practice_category", "practice_garment_index")
                   if key in obs}
+        if review:
+            self._post("/actor/review", {"episode": obs["episode"], "record": True})
         started = time.time()
         try:
             run = subprocess.run([sys.executable, "-m", module], capture_output=True, text=True,
@@ -159,17 +170,19 @@ class Robot:
                       seconds=round(time.time() - started, 1))
         if "fold_checks" in after:
             result["fold_checks"] = after["fold_checks"]
+        if review:
+            result["review"] = self.review(obs["episode"])
         if montage:
             frames = [entry["image"] for entry in self.trail()]
             if after.get("images"):
                 frames.append(after["images"]["top"])
             if frames:
-                self._montage(frames, montage)
+                self.montage(frames, montage)
                 result["montage"] = str(montage)
         return result
 
     @staticmethod
-    def _montage(images, path, columns=4):
+    def montage(images, path, columns=4):
         """Tile camera frames at half size into one PNG."""
         import base64
         import numpy as np

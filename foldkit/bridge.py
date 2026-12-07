@@ -7,6 +7,8 @@ import math
 import os
 import secrets
 import signal
+import tempfile
+import zlib
 from pathlib import Path
 from threading import Condition, Thread
 from time import monotonic
@@ -148,6 +150,10 @@ class Session:
         # Diagnosis only: joint torque is not in the official observation, so a
         # library built on it could not run under the competition's evaluator.
         self.expose_effort = bool(expose_effort)
+        self.review_dir = None
+        self.review_scores = {}
+        self.last_review_step = -1
+        self.review_error = None
         self.trail = []  # sparse overhead frames of the current or last episode
         self.history = []  # one public row per finished episode, for /actor/history
         self.episode_digest = None  # work/ control-code digest last submitted this episode
@@ -304,6 +310,47 @@ class Session:
             info.update(self.last_observation)
         return info
 
+    def _save_review_frame(self, snapshot):
+        step = snapshot["step"]
+        path = Path(self.review_dir.name, f"{step}.json.z")
+        # Only the active, opt-in episode is retained. Compress losslessly so
+        # the researcher can run its own perception on the original sensor data.
+        payload = json.dumps(snapshot, separators=(",", ":")).encode()
+        try:
+            path.write_bytes(zlib.compress(payload, level=1))
+        except OSError as error:
+            self.review_error = f"recording stopped at step {step}: {error.strerror}"
+            return
+        self.last_review_step = step
+        checks = snapshot.get("fold_checks")
+        if checks is not None:
+            self.review_scores[checks["scored_step"]] = checks
+
+    def _review(self, data):
+        if self.practice_pool is None or not self.expose_checks:
+            raise ValueError("attempt review is available only in Train practice")
+        if data.get("episode") != self.episode:
+            raise ValueError("review belongs to a different episode")
+        if data.get("record"):
+            if self.steps or self.episode_ended or not self.frame:
+                raise ValueError("enable review on the paused starting frame")
+            if self.review_dir is None:
+                self.review_dir = tempfile.TemporaryDirectory(prefix="fold-review-")
+                self._save_review_frame(self.last_observation)
+        if self.review_dir is None:
+            raise ValueError("review recording was not enabled for this episode")
+        step = data.get("step")
+        if step is None:
+            summary = {"episode": self.episode, "last_frame_step": self.last_review_step,
+                       "scores": list(self.review_scores.values())}
+            if self.review_error:
+                summary["error"] = self.review_error
+            return summary
+        if type(step) is not int or not 0 <= step <= self.last_review_step:
+            raise ValueError("no recorded camera frame at that step")
+        path = Path(self.review_dir.name, f"{step}.json.z")
+        return json.loads(zlib.decompress(path.read_bytes()))
+
     def handle(self, path, data):
         with self.changed:
             if path == "/actor/observe":
@@ -313,6 +360,8 @@ class Session:
                     return self.status()
                 waited = monotonic() - self.frame_at
                 return {**self.frame, "stall_seconds_left": round(self.timeout - waited, 1)}
+            if path == "/actor/review":
+                return self._review(data)
             if path == "/actor/history":
                 return {"episodes": [dict(row) for row in self.history]}
             if path == "/actor/trail":
@@ -541,6 +590,12 @@ class Session:
                         return {"shutdown": True}
                     self.episode += 1
                     self.steps = 0
+                    if self.review_dir is not None:
+                        self.review_dir.cleanup()
+                        self.review_dir = None
+                        self.review_scores.clear()
+                        self.last_review_step = -1
+                        self.review_error = None
                     self.trail = []
                     self.episode_ended = None
                     self.last_observation = None
@@ -605,6 +660,8 @@ class Session:
             if path == "/update_check_status":
                 if self.expose_checks and self.checks is not None and self.last_observation is not None:
                     self.last_observation["fold_checks"] = self.checks
+                if self.review_dir is not None and self.checks is not None:
+                    self.review_scores[self.checks["scored_step"]] = self.checks
                 self.finish_episode("success")
                 return {}
             if path != "/infer":
@@ -646,6 +703,8 @@ class Session:
                 snapshot["fold_checks"] = self.checks
             if self.steps % TRAIL_EVERY == 0 and (not self.trail or self.trail[-1]["step"] != self.steps):
                 self.trail.append({"step": self.steps, "image": snapshot["images"]["top"]})
+            if self.review_dir is not None and self.review_error is None:
+                self._save_review_frame(snapshot)
             self.last_observation = snapshot
             if (self.checks is not None and len(data.get("check_status") or []) > len(self.checks["passed"])
                     and all(self.checks["passed"])):
@@ -690,7 +749,7 @@ def server_for(session, port):
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
             if self.path in ("/actor/observe", "/actor/submit", "/actor/spec", "/actor/reset", "/actor/history",
-                             "/actor/demo", "/actor/trail"):
+                             "/actor/demo", "/actor/trail", "/actor/review"):
                 route = self.path
             elif self.path.startswith(simulator_prefix + "/"):
                 route = self.path[len(simulator_prefix):]
@@ -840,6 +899,8 @@ def main():
                 with session.changed:
                     if session.ended is None:
                         session.finish("bridge_shutdown")
+                if session.review_dir is not None:
+                    session.review_dir.cleanup()
                 session.wait_for_encoders()
                 url_file.unlink(missing_ok=True)
 

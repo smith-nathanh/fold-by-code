@@ -390,15 +390,15 @@ class FinalizeTest(unittest.TestCase):
             rows = [
                 {"episode": 0, "category": "pant_long", "garment_index": 3, "start_index": 0,
                  "start_attempt": 0, "steps": 361, "reason": "reset", "code": "abc1234567",
-                 "checks_passed": [True, False, True]},
+                 "checks_passed": [True, False, True], "demo": 0},
                 {"episode": 1, "category": "pant_short", "garment_index": 0, "start_index": 1,
                  "start_attempt": 0, "steps": 89, "reason": "success", "code": None},
             ]
             report = finalize(ws, rows, "20261205T000000Z")
             out = work / "logs" / "session-20261205T000000Z"
             self.assertEqual((out / "episodes.tsv").read_text().splitlines()[1:], [
-                "0\tpant_long\t3\t0\t0\t361\treset\tabc1234567\t101",
-                "1\tpant_short\t0\t1\t0\t89\tsuccess\t\t",
+                "0\tpant_long\t3\t0\t0\t361\treset\tabc1234567\t101\t0",
+                "1\tpant_short\t0\t1\t0\t89\tsuccess\t\t\t",
             ])
             self.assertEqual((report["episodes"], report["folded"]), (2, 1))
             self.assertEqual(report["scratch_logs"], ["runs/results.log"])

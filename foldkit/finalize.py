@@ -18,7 +18,7 @@ import subprocess
 import sys
 
 EPISODE_COLUMNS = ("episode", "category", "garment_index", "start_index", "start_attempt",
-                   "steps", "reason", "code", "checks_passed")
+                   "steps", "reason", "code", "checks_passed", "demo")
 LOG_SUFFIXES = (".log", ".txt")
 MAX_LOG_BYTES = 256 * 1024
 MAX_LOGS_TOTAL_BYTES = 2 * 1024 * 1024

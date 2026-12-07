@@ -146,7 +146,8 @@ async def main():
                     "Read TASK.md. " + scope +
                     "Call r.spec() to see available categories (`practice_pool`), demonstrations "
                     "(`demos`, when provided), episodes, and retry limits. Run whole attempts with "
-                    "`r.trial(...)` instead of writing your own trial loop. During practice, "
+                    "`r.trial(...)`; review=True lets you inspect any recorded Train step before resetting. "
+                    "To compare explanations, you can retry a failed start to isolate a change, then test on fresh starts. During practice, "
                     "`obs['practice_category']` tells you which category is on the table, but your "
                     "autonomous entrypoint `work/fold.py` (invoked with no CLI arguments as "
                     "`python -m work.fold`, connecting via `Robot()`) MUST NEVER rely on "

@@ -72,10 +72,10 @@ Run directory: `results/e010-fable-scratch/` (Jobs 49–50, 2026-12-06 UTC).
 
 ### Round 1
 
-He used all 48 episodes in 71 minutes and rebuilt perception, a grasp primitive and four folds. Practice folds with any version of the code: `pant_short` 4 of 4, `top_short` 5 of 9, `top_long` 4 of 9, `pant_long` 2 of 9.
+He used all 48 episodes in 71 minutes. The ledger records 17 zero-step resets (including the fixture survey), four successful organizer replays, and 27 attempts with the agent's code across revisions. The latter folded 3/3 shorts, 4/8 short tops, 3/8 long tops, and 1/8 long trousers. The trouser denominator includes one interrupted attempt. None of the 48 episodes used a same-start retry.
 
 - **Trousers: the same design as E007a.** Step 1 lays the far leg on the near leg; step 2 slides the right arm under the stacked ankles and carries them to the waistband. His notes say the scorer does not need the legs stacked, "but the right arm is the only one that reaches the ankles, so we stack first".
-- **Trouser Dev failure: one ankle never moves.** Condition 4 (`p1–p5`) was missed in 8 of 8 trials, at 3.1–3.5 in six of them, which is the flat-garment value. Condition 3 (`p1–p3`) was missed in 6 of 8 (0.78–0.98) and condition 1 in 4 of 8 (1.08–1.73). In practice he saw the same thing on garments 1–3 and changed the grasp three times.
+- **Trouser Dev failure: the under leg is not carried.** Condition 4 (`p1–p5`) was missed in 8 of 8 trials, at 3.1–3.5 in six of them, against 4.5 flat. Condition 3 (`p1–p3`) was missed in 6 of 8 (0.78–0.98) and condition 1 in 4 of 8 (1.08–1.73). In the videos (Dev episodes 8 and 12) step 1 leaves a twisted band, not a stack, and step 2 pulls the cuff end over into a wad about half the starting length, with the under leg shoved along the table. Practice episode 47 ends as a neat square and still misses condition 4 at 2.59. The routine is finished by step 240 and holds still for the remaining 360.
 - **His own next step is a per-leg fold.** `STATE.md` lists: check from depth that both cuffs rose and re-grasp the one that stayed, "or avoid stacking altogether" and carry each ankle on its own.
 - **Short tops: `1/8` on Dev against 5 of 9 in practice.** Classification was correct in all 32 trials. The Dev short tops are a different shape from the practice ones (width ÷ depth about 0.95 against 1.3–1.5). Sleeve ends together (condition 2) was missed in 5 of 7 and right shoulder to hem (condition 3) in 6 of 7.
 - **No correction of a near miss.** After the first fold the code repeats a step only if the garment's outline did not shrink; otherwise it holds still to step 600. All 17 failed trials ran to step 600; four of them repeated one step, the rest held still.
@@ -84,3 +84,7 @@ He used all 48 episodes in 71 minutes and rebuilt perception, a grasp primitive 
 ### Harness bug found in round 1
 
 The Dev report's per-trial readings were blank: the bridge cleared the last reading when an episode ended, before the Dev suite read it. Fixed (`final_checks` in `foldkit/bridge.py`, read in `foldkit/eval_suite.py`). Round 1's readings were rebuilt from Job 50's episode log into `round-01-summary.json`, so the round 2 report will show them.
+
+### Changes prepared for round 2
+
+The task prompt now describes garment outcomes and scorer conditions without prescribing a sequence of motions. The researcher can opt into lossless review of a Train attempt or demonstration replay before resetting, inspect any recorded step from all three cameras with raw overhead depth, and compare it with the scored-step timeline. The practice prompt also calls out same-start comparisons followed by fresh-start verification. These changes postdate the round 1 results above.

@@ -54,6 +54,8 @@ class BridgeTest(unittest.TestCase):
                 for path in ("/launch_config", "/infer", "/update_check_status", "/next_task"):
                     with self.assertRaisesRegex(RuntimeError, "403"):
                         robot._post(path, {})
+                with self.assertRaisesRegex(RuntimeError, "only in Train"):
+                    robot.record_review()
                 self.assertNotIn("check_status", obs)
                 with TemporaryDirectory() as tmp:
                     file = Path(tmp, "top.png")
@@ -887,7 +889,9 @@ class DemosAndTrialTest(unittest.TestCase):
                         return
                     tasks.append(task)
                     simulator._post("/reset", {})
-                    while not simulator._post("/infer", {**observation(), "check_distances": [1.0]}).get("stop"):
+                    sample = {**observation(), "check_distances": [1.0],
+                              "top_depth": {"base64": "6AM=", "dtype": "uint16", "shape": [1, 1]}}
+                    while not simulator._post("/infer", sample).get("stop"):
                         pass
 
             worker = Thread(target=simulate)
@@ -900,6 +904,46 @@ class DemosAndTrialTest(unittest.TestCase):
                 worker.join(5)
                 server.shutdown()
                 listener.join(5)
+
+    def test_review_replay_keeps_terminal_score_separate_from_last_frame(self):
+        session = Session("Trousers_A", "pant_long", 0, 60, io.StringIO(), timeout=3,
+                          practice_pool=self.POOL, expose_checks=True)
+        robot = Robot()
+        robot._post = session.handle
+        session.handle("/next_task", {})
+        sample = {**observation(), "check_status": [False], "check_distances": [2.0],
+                  "top_depth": {"base64": "6AM=", "dtype": "uint16", "shape": [1, 1]}}
+
+        def simulate():
+            for _ in range(30):
+                session.handle("/infer", sample)
+            session.handle("/update_check_status", {"check_status": [True], "check_distances": [0.8]})
+
+        runner = Thread(target=simulate)
+        runner.start()
+        try:
+            obs = robot.observe()
+            robot.record_review()
+            robot.submit(obs["frame"], [obs["joints"]] * 30)
+            summary = robot.review(0)
+            self.assertEqual([s["scored_step"] for s in summary["scores"]], [0, 29, 30])
+            self.assertEqual(summary["last_frame_step"], 29)
+            captured = robot.review(0, 29)
+            self.assertEqual(captured["fold_checks"]["distances"], [2.0])
+            self.assertEqual(summary["scores"][-1]["distances"], [0.8])
+            self.assertEqual(robot.depth(captured).tolist(), [[1.0]])
+            self.assertEqual(robot.rgb(captured, "right").tolist(), [[[0, 255, 0]]])
+            with self.assertRaisesRegex(ValueError, "no recorded"):
+                robot.review(0, 30)
+        finally:
+            runner.join(4)
+            if session.review_dir is not None:
+                session.review_dir.cleanup()
+        for pool, checks in ((None, False), (None, True), (self.POOL, False)):
+            held_out = Session("Trousers_A", "pant_long", 0, 60, io.StringIO(),
+                               practice_pool=pool, expose_checks=checks)
+            with self.assertRaisesRegex(ValueError, "only in Train"):
+                held_out.handle("/actor/review", {"episode": 0, "record": True})
 
     def test_demo_start_and_rows(self):
         def body(robot, tasks):
@@ -947,8 +991,21 @@ class DemosAndTrialTest(unittest.TestCase):
                 os.environ["PYTHONPATH"] = os.pathsep.join([tmp, str(Path(__file__).resolve().parents[1])])
                 try:
                     sheet = Path(tmp, "scratch", "trial.png")
-                    first = robot.trial(module="trialwork.fold", montage=sheet)
+                    first = robot.trial(module="trialwork.fold", montage=sheet, review=True)
+                    self.assertEqual(first["review"]["last_frame_step"], 4)
+                    self.assertEqual(first["review"]["scores"], [first["fold_checks"]])
+                    captured = robot.review(first["episode"], 3)
+                    self.assertEqual(captured["step"], 3)
+                    for camera in ("top", "left", "right"):
+                        self.assertEqual(robot.rgb(captured, camera).tolist(), [[[0, 255, 0]]])
+                    self.assertEqual(robot.depth(captured).tolist(), [[1.0]])
+                    with self.assertRaisesRegex(RuntimeError, "no recorded"):
+                        robot.review(first["episode"], 5)
                     second = robot.trial(category="top_long", module="trialwork.fold")
+                    with self.assertRaisesRegex(RuntimeError, "different episode"):
+                        robot.review(first["episode"], 0)
+                    with self.assertRaisesRegex(RuntimeError, "not enabled"):
+                        robot.review(second["episode"])
                 finally:
                     if old is None:
                         del os.environ["PYTHONPATH"]
