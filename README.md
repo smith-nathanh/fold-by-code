@@ -16,7 +16,8 @@ During practice, the agent can run two versions of its code on the same shirt in
 - `r.observe()` reads the overhead and wrist cameras, overhead depth, and the measured joint angles for both arms.
 - `r.locate()` turns an overhead pixel into a point in 3D. `r.cartesian_path()` uses inverse kinematics to plan a path for the grippers.
 - `r.submit()` sends up to 300 steps to Isaac Sim and returns the next observation or the result of the fold. At each step, each arm receives five target joint angles and a target gripper opening.
-- `r.compare()` runs two committed versions of the folding program on matched practice starts and the revised version on fresh starts.
+- `r.compare()` runs two commits on matched placements of the Train garments the agent chooses, then runs the candidate on fresh placements of each.
+- `r.coverage()` shows which garments and placements each revision has run on and how those trials ended. `r.budget()` shows how much practice time, episodes, model calls and estimated model budget remain.
 
 The agent builds its program in `work/`. The evaluator runs it with `python -m work.fold`. See the [task brief and Python API](TASK.md) for the full interface.
 

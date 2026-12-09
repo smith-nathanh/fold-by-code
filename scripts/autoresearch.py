@@ -247,7 +247,8 @@ def main():
             history = [{**h, "summary": _summary_of(h)} for h in state["history"]]
             report = ""
             if history:
-                report = render_history(history) + "\n" + render_dev_report(history[-1]["summary"])
+                previous = history[-2]["summary"] if len(history) > 1 else None
+                report = render_history(history) + "\n" + render_dev_report(history[-1]["summary"], previous)
                 problems = state.get("handover_problems") or []
                 if problems:
                     report += (

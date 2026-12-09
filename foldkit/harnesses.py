@@ -19,6 +19,9 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import time
+
+from .budget import SessionBudget
 
 
 SUPPORTED_HARNESSES = ("rho-agent", "claude-code", "codex", "gemini-cli", "custom")
@@ -418,6 +421,7 @@ async def _run_rho_agent(
     max_wall_seconds: float,
     max_turns: int,
     allow_view_image: bool,
+    budget: SessionBudget | None = None,
 ) -> HarnessResult:
     from rho_agent import Access, Agent, AgentConfig, SessionStore
     from rho_agent.client.pricing import can_price, prices_from_env
@@ -454,7 +458,21 @@ async def _run_rho_agent(
         session = SessionStore(store_dir).create_session(Agent(cfg))
     finally:
         os.environ.pop("RHO_AGENT_API_KEY", None)
-    res = await session.run(prompt, max_turns=max_turns)
+    calls = 0
+
+    def publish_usage(event):
+        nonlocal calls
+        if event.type == "api_call_complete":
+            # rho's max_turns counts model round-trips, not individual tool calls.
+            calls = event.usage["call_index"]
+        elif event.type != "compact_end":
+            return
+        # The cost used for rho's own cap includes context compaction.
+        budget.publish(calls, session.state.usage["cost_usd"])
+
+    if budget is not None:
+        budget.publish(0, 0.0)
+    res = await session.run(prompt, max_turns=max_turns, on_event=publish_usage if budget else None)
     usage, text = res.usage or {}, res.text or ""
     if str(res.status).startswith("error"):
         created = [p for p in store_dir.iterdir() if p.is_dir() and p.name not in known]
@@ -645,7 +663,14 @@ async def run_harness(
     max_turns: int,
     allow_view_image: bool = True,
     custom_cmd: str = "",
+    session_phase: str | None = None,
 ) -> HarnessResult:
+    budget = None
+    if session_phase is not None:
+        budget = SessionBudget(workspace / "session.json", session_phase, time.time() + max_wall_seconds,
+                               max_turns, max_cost_usd)
+        # CLI adapters collect accounting at process exit. Unknown is different from zero.
+        budget.publish()
     if harness == "rho-agent":
         return await _run_rho_agent(
             prompt=prompt,
@@ -659,6 +684,7 @@ async def run_harness(
             max_wall_seconds=max_wall_seconds,
             max_turns=max_turns,
             allow_view_image=allow_view_image,
+            budget=budget,
         )
     if harness == "claude-code":
         return await asyncio.to_thread(

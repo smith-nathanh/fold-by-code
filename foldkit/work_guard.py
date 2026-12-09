@@ -12,14 +12,12 @@ from __future__ import annotations
 
 import argparse
 import base64
-import hashlib
 import json
 from pathlib import Path
 import subprocess
 import sys
 
-
-SKIP_DIRS = {".git", "__pycache__", "tests", "fixtures", ".pytest_cache"}
+from .control_identity import SKIP_DIRS, control_digest, is_control_file
 
 _READ_AS_USER_SCRIPT = """
 import base64, json, os, stat, sys
@@ -58,17 +56,6 @@ if len(sys.argv) > 2 or root.is_dir():
     os.close(fd)
 json.dump(out, sys.stdout)
 """
-
-
-def is_control_file(rel: Path) -> bool:
-    if rel.suffix != ".py":
-        return False
-    if any(part in SKIP_DIRS for part in rel.parts[:-1]):
-        return False
-    name = rel.name
-    if name.startswith("test_") or name.endswith("_test.py"):
-        return False
-    return True
 
 
 def _has_symlink_component(root: Path, rel: Path) -> bool:
@@ -118,16 +105,6 @@ def control_files(work_dir: Path, read_as_user: str | None = None, *,
     return out
 
 
-def control_digest(files: dict[str, bytes]) -> str:
-    h = hashlib.sha256()
-    for rel, data in sorted(files.items()):
-        h.update(rel.encode("utf-8"))
-        h.update(b"\0")
-        h.update(hashlib.sha256(data).digest())
-        h.update(b"\n")
-    return h.hexdigest()
-
-
 def _safe_write_under(root: Path, rel_str: str, data: bytes) -> None:
     """Write data to root/rel_str without ever following a symlink outside root."""
     root_resolved = root.resolve()
@@ -148,6 +125,12 @@ def _safe_write_under(root: Path, rel_str: str, data: bytes) -> None:
     dest.write_bytes(data)
 
 
+class ChangedControlFiles(ValueError):
+    def __init__(self, digest: str):
+        super().__init__("control files differ from the policy that started this trial")
+        self.digest = digest
+
+
 class SnapshotStore:
     """Evaluator-side record of control-code snapshots verified in Isaac Sim."""
 
@@ -164,11 +147,14 @@ class SnapshotStore:
         read_as_user: str | None = None,
         allow_empty: bool = True,
         subdirs: tuple[str, ...] = (),
+        expected_digest: str | None = None,
     ) -> str | None:
         files = control_files(work_dir, read_as_user=read_as_user, subdirs=subdirs)
         if not files and not allow_empty:
             return None
         digest = control_digest(files)
+        if expected_digest is not None and digest != expected_digest:
+            raise ChangedControlFiles(digest)
         snap_dir = self.store_dir / digest
         if not snap_dir.is_dir():
             snap_dir.mkdir(parents=True, exist_ok=True)

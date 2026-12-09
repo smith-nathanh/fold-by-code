@@ -24,6 +24,7 @@ The simulator is paused whenever you hold an observation. Thinking, planning and
 | `start_index`, `start_attempt` | Which garment start layout this episode uses (0-based) and which attempt on that start |
 | `starts_total`, `starts_folded`, `can_retry_same_start` | Distinct starts in this session, how many you have folded, and whether `r.reset(same_start=True)` is allowed |
 | `practice_category`, `practice_garment_index` | Present **only** in multi-garment practice sessions (`"practice_pool"` in `r.spec()`); **never** present during evaluation |
+| `garment_id`, `placement_id` | Train history identifiers for the researcher's observations and comparisons. They are absent from the policy's trial observations and from evaluation. |
 | `joints` | 12 measured angles in radians, left arm then right. Within each arm: shoulder pan, shoulder lift, elbow flex, wrist flex, wrist roll, gripper |
 | `grippers` | Modelled XYZ, in that arm's own base frame, of the point between each gripper's jaws near the fingertips |
 | `grippers_world` | The same positions in the shared world frame |
@@ -148,29 +149,39 @@ A session may give you multiple episodes and multiple garment starts:
 - `r.history()` lists every finished episode of this session as the simulator recorded it: `episode`, `steps`, `reason` (`success`, `reset`, `budget`, ...), `code` (a short digest of the `work/` control files that last ran in it) and, in multi-garment practice sessions, `category`, `garment_index`, `demo` (for a start laid out from a demonstration) and `checks_passed`. Count results from this, not from memory.
 - All reset calls raise when `episodes_left` is zero. Files in `work/` carry over across episodes and sessions; the garment's state does not.
 
+Call `r.budget()` at any time during practice, including while a trial runs. It returns `session_seconds_left`, `episodes_left` (new episodes available after the current one), `model_calls_left` and `estimated_usd_left` (the session’s model budget). Each practice trial prints this status to stderr and includes it in `result["budget"]`. An unavailable live counter is `None` and prints as “unknown.” Rho-agent reports live model calls and estimated spend.
+
 The session ends if no targets arrive before `stall_seconds_left` runs out, so submit at least every 6 minutes; a one-step hold is enough. Between episodes the same clock runs until you call `r.reset()`.
 
 ### Compare two policy revisions on Train
 
-Commit both versions in `work/`. Run the example from the **practice workspace root**, the directory containing both `foldkit/` and `work/`. Choose one Train garment. Both versions run on each paired placement, then the candidate runs alone on fresh positions of that garment. This example uses five trial episodes.
+Commit both versions in `work/`. Run the example from the **practice workspace root**, the directory containing both `foldkit/` and `work/`. Replace `baseline` and `candidate` with the two Git commit IDs or tags you choose. Both versions run on each paired placement, then the candidate runs alone on fresh positions of that garment. This example uses five trial episodes.
 
 ```python
 from foldkit import Robot
 
 r = Robot()
-for row in r.compare("HEAD~1", "HEAD", category="top_short", garment_index=0,
+for row in r.compare("baseline", "candidate", category="top_short", garment_index=0,
                      pairs=2, fresh=1):
     print(row["role"], row.get("start_index"), row.get("revision", "")[:8],
           row["reason"], row["steps"], row.get("fold_checks"), row.get("log_dir"), flush=True)
 ```
 
-The runner checks both commits for an entrypoint before spending an episode. It can use the current placement for its first baseline when the requested garment is still untouched. If another terminal changes that frame, restart the comparison. Each pair uses the same garment and placement seed. Cloth motion can still vary between runs.
+To choose several garments in one call, pass `garments=[("top_short", 0), ("top_short", 3), ("pant_long", 1)]` in place of `category` and `garment_index`. The `pairs` and `fresh` counts apply to each garment. Before spending an episode, the runner checks both entrypoints and the budget for the whole comparison. If the Python control files are identical it tells you and runs the requested repeats. The first baseline can use the current untouched placement of the requested garment. If another terminal changes that frame, restart the comparison. Both revisions get the same placement seed within a pair. Cloth motion can still vary.
 
 Each result includes the episode and start index, remaining budget, and the final scorer readings when available. If a policy crashes or times out before its first action, the runner returns the diagnostic row with `comparison_stopped` and ends the batch. Ordinary fold failures still count in the comparison.
 
 Each revision trial saves its diagnostics in a separate `log_dir` under the practice workspace's `scratch/`. Look there for `stdout.log`, `stderr.log` and the policy's own small `.log` and `.txt` files. With `review=True`, inspect or save camera frames inside the loop before advancing to the next episode. Allow 2–3.5 minutes per episode when setting a shell timeout, or run one trial per shell command.
 
-For one trial at a time, use `r.trial(revision="HEAD~1", category="top_short", garment_index=0)`, save its `start_index`, then pass that index to `r.trial(revision="HEAD", practice_start=i)`. Start indices belong to this practice session. Each execution uses the normal episode budget and runs the committed files in a temporary workspace with its own scratch directory. Your working copy and staged edits stay available between trials. While a Train trial runs, other terminals can observe it. The policy submits through the URL in `LAUNDRY_URL` (used by `Robot()`). If it returns early, you can use the remaining steps interactively.
+For one trial at a time, use `r.trial(revision="baseline", category="top_short", garment_index=0)`, save its `start_index`, then pass that index to `r.trial(revision="candidate", practice_start=i)`. Start indices belong to this practice session. Each execution uses the normal episode budget and runs the committed files in a temporary workspace with its own scratch directory. Your working copy and staged edits stay available between trials. While a Train trial runs, other terminals can observe it. The policy submits through the URL in `LAUNDRY_URL` (used by `Robot()`). If it returns early, you can use the remaining steps interactively.
+
+### See what a revision has run on
+
+`report = r.coverage("HEAD")` reads this session’s history and the episode tables carried forward in `work/logs/`. It spends no episodes. Each category in `report["baseline"]["pinned"]` shows the garment count and pool indices, distinct placement count, total attempts and repeat attempts for that exact commit. Seven trials on one demonstration placement count as one placement and six repeats. `outcomes` counts completed trials. `incomplete` counts attempts that executed actions and ended early, by the recorded episode ending.
+
+`same_python` includes runs of `work.fold` with the same verified Python control files, including working-copy runs or runs of another commit. Other files a policy reads can differ. Older episode tables recorded only the code at the last action. Their `legacy_last_submit` counts use session-local garment indices and placements. Earlier sessions may have used different garment lists. Interactive, mixed and zero-step episodes stay in `r.history()` and contribute no policy coverage.
+
+`r.coverage("baseline", "candidate")` adds a candidate summary and `control_code_changed`. Under `report["placements"]["pinned"]`, `matched`, `baseline_only` and `candidate_only` list placements and outcomes on each side. The same breakdown is available by Python content and for older records when the two control digests differ. A Train `placement_id` identifies a layout across repeats. Use the current session’s `start_index` to replay it.
 
 ## What you are building
 
@@ -180,7 +191,7 @@ Your job in this session is to build and harden a reusable, camera-driven foldin
 - `work/__init__.py` and `work/fold.py` MUST exist and be runnable directly via `python -m work.fold`.
 - `work.fold` must automatically classify the garment from camera/depth observations, complete a clean fold well under 600 steps (ideally 200–450 steps), and **never** call `r.reset()` or read `obs["practice_category"]`.
 - `work.fold` must keep working until the episode ends: when a finished fold crosses a scoring step without `success`, it re-observes and corrects the fold with the steps that remain. Returning while `remaining` is still large and the episode is still open throws those steps away.
-- If `DEV_REPORT.md` is present in this directory, read it before acting. It gives the zero-shot validation score of every earlier session per category, the `work/` commit each score belongs to, and, for each trial of the latest validation that did not fold, how it ended and the scorer's last reading of every condition (the same distance ÷ threshold ratios as `fold_checks`). `DEV_OUTPUT.md`, when present, holds everything `python -m work.fold` printed in every trial of that validation, folded or not, under the same trial numbers, so whatever your library prints there comes back to you.
+- If `DEV_REPORT.md` is present, it gives the validation score of each prior commit and, for matched starts in the last two evaluations, per-category counts of folds gained and lost. For each failed trial, compare the end step with the step of the last scorer reading. The report counts misses on trials that reached the step budget separately from readings on interrupted trials. `DEV_OUTPUT.md` contains your program’s output under the same trial numbers.
 
 Keep the workspace split cleanly by purpose:
 

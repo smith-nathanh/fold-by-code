@@ -61,17 +61,12 @@ async def main():
     # Leave time inside the job's own limit for what follows the actor: the
     # scripted hand-over (up to ~6 minutes of checks) or the consolidation turn.
     actor_wall_seconds = (MAX_WALL_MINUTES - (15 if will_consolidate else 8)) * 60
-    actor_deadline = time.time() + actor_wall_seconds
 
     api_key = sys.stdin.readline().strip()
     if not api_key:
         raise RuntimeError("Model API credential missing")
 
     try:
-        # The caps stop the run without warning, so the actor is told what they are.
-        (workspace / "session.json").write_text(json.dumps(dict(
-            deadline_unix=actor_deadline, max_model_calls=MAX_TURNS,
-            max_cost_usd=actor_max_cost)))
         carried_files = [p for p in (workspace / "work").iterdir()
                          if p.name not in (".git", ".gitignore")]
         has_dev_report = (workspace / "DEV_REPORT.md").exists()
@@ -96,8 +91,8 @@ async def main():
                 "first, and inspect the result. Only intervene manually using the library's "
                 "primitives if it fails or leaves an incomplete fold with steps remaining. Put "
                 "any diagnostic photos in scratch/. "
-                f"You have at most {MAX_WALL_MINUTES} minutes, {MAX_TURNS} model calls and "
-                f"${MAX_COST_USD} of model spend."
+                f"Session budgets are {int(actor_wall_seconds // 60)} minutes, {MAX_TURNS} model calls and "
+                f"${actor_max_cost:.2f} of model spend."
             )
         else:
             carried = (
@@ -147,15 +142,16 @@ async def main():
                     "Call r.spec() to see available categories (`practice_pool`), demonstrations "
                     "(`demos`, when provided), episodes, and retry limits. Run whole attempts with "
                     "`r.trial(...)`; review=True lets you inspect any recorded Train step before resetting. "
-                    "To compare revisions, r.compare(...) runs two work/ commits on matching Train starts "
-                    "and the candidate on fresh positions of the same garment (see TASK.md). During practice, "
+                    "r.compare(...) runs two work/ commits on matching starts of the Train garments you choose "
+                    "and the candidate on fresh positions. Use r.coverage('HEAD') or r.coverage(baseline, candidate) "
+                    "to see which garments and placements each revision ran on (see TASK.md). During practice, "
                     "`obs['practice_category']` tells you which category is on the table, but your "
                     "autonomous entrypoint `work/fold.py` (invoked with no CLI arguments as "
                     "`python -m work.fold`, connecting via `Robot()`) MUST NEVER rely on "
                     "`practice_category` — it will be graded blind across all four categories without "
                     "that key! Make sure `work/__init__.py` and `work/fold.py` exist and run cleanly "
                     "via `python -m work.fold`. " + finish +
-                    "pacing yourself by `obs['episodes_left']` and committing clean milestones to work/ "
+                    "committing clean milestones to work/ "
                     "as you go. Save lightweight fixtures for every category you practice in "
                     "work/fixtures/ and run offline regression tests before finishing. You may stop "
                     "early once what this session offers is solid and verified. "
@@ -185,9 +181,10 @@ async def main():
                 "Put debug photos, raw dumps and throwaway probes in scratch/ (not carried over); "
                 "keep only reusable code, docs, tests and lightweight observation fixtures in work/ "
                 "and commit milestones in work/. "
-                f"You have at most {int(actor_wall_seconds // 60)} minutes, {MAX_TURNS} model calls and "
-                f"${actor_max_cost:.2f} of model spend. The session stops without warning at whichever "
-                "comes first, so save anything worth keeping to work/ as you go."
+                f"Session budgets are {int(actor_wall_seconds // 60)} minutes, {MAX_TURNS} model calls and "
+                f"${actor_max_cost:.2f} of model spend. Each trial prints a remaining budget line. Call "
+                "r.budget() any time for remaining time, new episodes, model calls and estimated dollars. "
+                "Unknown means this harness does not report that counter live."
             )
 
         img_hint = "view_image" if harness == "rho-agent" else "your image-viewing tool"
@@ -205,6 +202,7 @@ async def main():
             max_turns=MAX_TURNS,
             allow_view_image=True,
             custom_cmd=custom_cmd,
+            session_phase="evaluation" if eval_agent else "practice",
         )
         # A billing or credential failure ends the round: nothing after it can
         # reach the model, and the work it leaves is cut off mid-experiment.
@@ -285,6 +283,7 @@ async def main():
                 max_turns=MAX_CONSOLIDATION_TURNS,
                 allow_view_image=False,
                 custom_cmd=custom_cmd,
+                session_phase="consolidation",
             )
             (workspace.parent / "consolidation-result.json").write_text(json.dumps(
                 dict(harness=harness, status=c_result.status, usage=c_result.usage, text=c_result.text), indent=2))

@@ -19,7 +19,8 @@ import sys
 from .logs import copy_scratch_logs
 
 EPISODE_COLUMNS = ("episode", "category", "garment_index", "start_index", "start_attempt",
-                   "steps", "reason", "code", "checks_passed", "demo")
+                   "steps", "reason", "code", "checks_passed", "demo", "session_id",
+                   "garment_id", "placement_id", "run_kind", "control_digest", "revision")
 DEAD_BRIDGE = "http://127.0.0.1:9"  # discard port: checks must not reach the simulator
 
 

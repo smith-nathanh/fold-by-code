@@ -14,7 +14,7 @@ and writes:
 from __future__ import annotations
 
 import argparse
-from collections import OrderedDict
+from collections import defaultdict, OrderedDict
 import json
 import os
 from pathlib import Path
@@ -126,28 +126,95 @@ CONDITIONS = {
 }
 
 
-def failure_table(kind: str, fails: list[dict]) -> list[str]:
-    """One row per trial that did not fold: how it ended and the scorer's last reading."""
+def _last_checks_table(kind: str, trials: list[tuple[int, dict]]) -> list[str]:
+    """Show last available readings and count misses among trials with that measurement."""
     conditions = CONDITIONS.get(kind, [])
-    head = ["Trial", "Ended", "Steps"] + [f"{i}: {pair} {side} 1" for i, (pair, side) in enumerate(conditions, 1)]
-    rows = ["| " + " | ".join(head) + " |", "|" + "---|" * 3 + "---:|" * len(conditions)]
+    head = ["Trial", "Ended", "End step", "Scored step"] + [f"{i}: {pair} {side} 1" for i, (pair, side) in enumerate(conditions, 1)]
+    rows = ["| " + " | ".join(head) + " |", "|" + "---|" * 4 + "---:|" * len(conditions)]
     missed = [0] * len(conditions)
-    for idx, e in enumerate(fails, 1):
+    measured = [0] * len(conditions)
+    for idx, e in trials:
         checks = e.get("checks") or {}
-        cells = []
+        scored_step = checks.get("scored_step")
+        end_step = e.get("steps")
+        cells = [str(idx), f"`{e.get('reason') or 'unknown'}`",
+                 str(end_step) if end_step is not None else "–",
+                 str(scored_step) if scored_step is not None else "–"]
         for i in range(len(conditions)):
             try:
                 value, ok = checks["distances"][i], checks["passed"][i]
-            except (KeyError, IndexError):
+                formatted = f"{value:.2f}"
+            except (KeyError, IndexError, TypeError):
                 cells.append("–")
                 continue
+            if ok is None:
+                cells.append("–")
+                continue
+            measured[i] += 1
             missed[i] += not ok
-            cells.append(f"{value:.2f}" if ok else f"**{value:.2f} missed**")
-        rows.append(f"| {idx} | `{e.get('reason') or 'unknown'}` | {e.get('steps')} | " + " | ".join(cells) + " |")
-    read = sum(1 for e in fails if (e.get("checks") or {}).get("distances"))
-    if conditions and read:
-        rows.append("| **Missed in** | | | " + " | ".join(f"{n} of {read}" for n in missed) + " |")
+            cells.append(formatted if ok else f"**{formatted} missed**")
+        rows.append("| " + " | ".join(cells) + " |")
+    if any(measured):
+        totals = [f"{m} of {n}" if n else "–" for m, n in zip(missed, measured)]
+        rows.append("| **Missed at last check** | | | | " + " | ".join(totals) + " |")
     return rows
+
+
+def failure_table(kind: str, fails: list[dict]) -> list[str]:
+    # Preserve DEV_OUTPUT.md trial numbers when grouping by termination reason.
+    numbered = list(enumerate(fails, 1))
+    at_budget = [(i, e) for i, e in numbered if e.get("reason") == "budget"]
+    early = [(i, e) for i, e in numbered if e.get("reason") != "budget"]
+    lines = []
+    for title, group in (("Reached the step budget", at_budget), ("Interrupted or stopped early", early)):
+        if group:
+            lines += [f"#### {title}", "", *_last_checks_table(kind, group), ""]
+    return lines
+
+
+def _start_outcomes(summary: dict) -> dict:
+    """Index unique evaluator-side placements. Ambiguous or unrun starts have no outcome."""
+    outcomes = {}
+    for e in summary.get("episodes") or []:
+        if not e.get("garment") or not e.get("kind"):
+            continue
+        # The evaluator records pose=None for a seeded placement. A summary
+        # which omitted placement mode entirely could also have used a fixed pose.
+        if "pose" not in e and not e.get("reseed_garment_rng"):
+            continue
+        pose = e.get("pose")
+        if pose is None and e.get("seed") is None:
+            continue
+        # An explicit placement overrides the random seed at simulator reset.
+        placement = ("pose", tuple(pose)) if pose is not None else ("seed", e["seed"])
+        key = (e["kind"], e["garment"], placement)
+        if key in outcomes or e.get("reason") not in ("success", "budget", "not_folded", "simulator_unstable"):
+            outcomes[key] = None
+        elif (e.get("error") or "").startswith("start/reset failed"):
+            outcomes[key] = None
+        else:
+            outcomes[key] = e["reason"] == "success"
+    return outcomes
+
+
+def _paired_outcome_table(summary: dict, previous: dict) -> list[str]:
+    before, after = _start_outcomes(previous), _start_outcomes(summary)
+    pairs = defaultdict(list)
+    for start in before.keys() & after.keys():
+        old, new = before[start], after[start]
+        if old is not None and new is not None:
+            pairs[start[0]].append((old, new))
+    lines = ["", "## Changes on the same Dev starts since the preceding evaluation", ""]
+    if not pairs:
+        return lines + ["The two summaries have no uniquely matched starts with recorded folding outcomes."]
+    lines += ["Counts include starts with one recorded folding outcome in each evaluation.",
+              "", "| Category | Matched starts | Folded → did not fold | Did not fold → folded |",
+              "|---|---:|---:|---:|"]
+    for kind in summary["by_category"]:
+        outcomes = pairs[kind]
+        lines.append(f"| `{kind}` | {len(outcomes)} | {outcomes.count((True, False))} | "
+                     f"{outcomes.count((False, True))} |")
+    return lines
 
 
 def failure_logs(fails: list[dict]) -> list[str]:
@@ -203,7 +270,7 @@ def _clip(text: str) -> str:
     return text[:half] + f"\n... {len(text) - MAX_OUTPUT} characters omitted ...\n" + text[-half:]
 
 
-def render_dev_report(summary: dict) -> str:
+def render_dev_report(summary: dict, previous: dict | None = None) -> str:
     """Render a sanitized Dev validation report safe to share with the next Researcher.
 
     Deliberately omits garment filenames, Dev seeds/poses, and scorer internals.
@@ -229,13 +296,14 @@ def render_dev_report(summary: dict) -> str:
             f"{c_med} | {stats['unstable']} | {stats['errors']} |"
         )
 
+    if previous is not None:
+        lines += _paired_outcome_table(summary, previous)
     lines += ["", "## Trials that did not fold", "",
-              "One table per category, one row per failed trial; trial numbers carry no garment or start "
-              "identity. The numbered columns are the scorer's conditions from TASK.md (\"What the scorer "
-              "tests\"). Each cell is the last reading before the trial ended, as distance ÷ threshold: a "
-              "\"≤ 1\" condition passes at 1.00 or below, a \"≥ 1\" condition at 1.00 or above. "
-              "\"Missed in\" counts the failed trials that missed each condition; a dash means the trial ended "
-              "before the scorer gave a reading.", ""]
+              "Trial numbers carry no garment or start identity. The numbered columns follow the conditions "
+              "in TASK.md and give distance divided by threshold. The ≤ or ≥ sign in each header "
+              "shows which side of 1 passes. The scored step tells you when those "
+              "conditions were measured. On an interrupted trial, this can be before the move that stopped "
+              "the trial. A dash means the measurement or step was unavailable.", ""]
     any_fail = False
     for kind, stats in summary.get("by_category", {}).items():
         fails = [e for e in summary.get("episodes", [])
@@ -251,7 +319,9 @@ def render_dev_report(summary: dict) -> str:
                       "DEV_OUTPUT.md under the same trial numbers):"] + logs
         lines.append("")
     if not any_fail:
-        lines += ["Every trial folded.", ""]
+        message = ("Every trial folded." if summary["total"] and summary["folded"] == summary["total"]
+                   else "There are no recorded per-trial failure details in this summary.")
+        lines += [message, ""]
 
     return "\n".join(lines).rstrip() + "\n"
 

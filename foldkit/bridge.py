@@ -1,6 +1,7 @@
 """One LeHome remote-policy session, shared by sequential terminal clients."""
 import argparse
 from collections import deque
+import hashlib
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
@@ -8,6 +9,7 @@ import os
 import re
 import secrets
 import signal
+import subprocess
 import tempfile
 import zlib
 from pathlib import Path
@@ -17,7 +19,7 @@ from uuid import uuid4
 
 from .png import write_png
 from .video import encode_episode_frames
-from .work_guard import SnapshotStore
+from .work_guard import ChangedControlFiles, SnapshotStore, control_digest, control_files
 
 # Longest run of targets one submission may carry. At about 0.35 s of wall time
 # per simulated step this stays well inside the actor's shell and HTTP timeouts.
@@ -64,6 +66,8 @@ class Session:
         if max_attempts_per_start <= 0:
             raise ValueError("max_attempts_per_start must be positive")
         self.practice_pool = None
+        # Public ledger identity, unrelated to simulator URLs and trial leases.
+        self.practice_session_id = uuid4().hex if practice_pool is not None else None
         self.demos = {}
         self.practice_cursors = {}
         self.practice_seed_base = int(seed_base)
@@ -159,8 +163,14 @@ class Session:
         self.trail = []  # sparse overhead frames of the current or last episode
         self.history = []  # one public row per finished episode, for /actor/history
         self.episode_digest = None  # work/ control-code digest last submitted this episode
+        self.submitted_sources = set()
+        self.submitted_digests = set()
+        self.trial_started_this_episode = False
         self.trial_id = None
         self.trial_checkout = None
+        self.trial_module = None
+        self.trial_revision = None
+        self.trial_expected_digest = None
         self.trial_deadline = 0.0
         self.next_same_start = False
         self.steps = 0
@@ -202,6 +212,43 @@ class Session:
             self.task["reseed_garment_rng"] = True
         else:
             self.task.pop("reseed_garment_rng", None)
+        if self.practice_pool is not None:
+            # A pool index may name a different garment in a later session.
+            self.garment_id = hashlib.sha256(self.task["garment_name"].encode()).hexdigest()
+            self.placement_id = self._placement_id(self.task.get("initial_pose"))
+
+    def _placement_id(self, pose):
+        # The simulator's reset pose is also available for seeded starts. Using
+        # it puts a replay, a demo and an equivalent explicit pose in one group.
+        # If the simulator supplies no pose, its deterministic seed identifies
+        # the requested layout. Neither value is sent to the practice actor.
+        layout = ("seed", self.task["seed"])
+        if isinstance(pose, (list, tuple)) and len(pose) == 6 and all(
+                type(x) in (float, int) and math.isfinite(x) for x in pose):
+            layout = ("pose", [float(x) or 0.0 for x in pose])
+        key = json.dumps([self.task["garment_name"], layout], separators=(",", ":"))
+        return hashlib.sha256(key.encode()).hexdigest()
+
+    def _train_evidence(self, reason):
+        digest = next(iter(self.submitted_digests)) if len(self.submitted_digests) == 1 else None
+        owner, module, revision = (next(iter(self.submitted_sources))
+                                   if len(self.submitted_sources) == 1 else (None, None, None))
+        if not self.submitted_sources or not self.steps:
+            kind = "partial" if self.trial_started_this_episode else "unused"
+        elif len(self.submitted_sources) > 1 or len(self.submitted_digests - {None}) > 1:
+            kind = "mixed"
+        elif owner is None or (module is not None and module != "work.fold"):
+            kind = "interactive"
+        elif module is None or digest is None:
+            kind = "unverified"
+        elif self.trial_id != owner or reason not in ("success", "budget", "simulator_unstable"):
+            # For example a policy that returned early, then the actor reset.
+            kind = "partial"
+        else:
+            kind = "policy"
+        return {"session_id": self.practice_session_id, "garment_id": self.garment_id,
+                "placement_id": self.placement_id,
+                "run_kind": kind, "control_digest": digest, "revision": revision if digest else None}
 
     def _starts_total(self):
         return len(self.tasks)
@@ -282,6 +329,7 @@ class Session:
                 cur = self.tasks[self.start_index]
                 row["category"] = cur["kind"]
                 row["garment_index"] = cur["garment_index"]
+                row.update(self._train_evidence(reason))
                 if cur.get("demo") is not None:
                     row["demo"] = cur["demo"]
             if self.expose_checks and self.checks is not None:
@@ -320,6 +368,9 @@ class Session:
                 "can_retry_same_start": False if self.ended else self._can_retry_same_start()}
         if self.episode_ended in ("success", "budget") and self.last_observation is not None:
             info.update(self.last_observation)
+        if self.practice_pool is not None:
+            info["garment_id"] = self.garment_id
+            info["placement_id"] = self.placement_id
         return info
 
     def _save_review_frame(self, snapshot):
@@ -395,8 +446,34 @@ class Session:
                 timeout = data["timeout"]
                 if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout < 0:
                     raise ValueError("trial timeout must be finite and nonnegative")
+                revision = data.get("revision")
+                expected_digest = None
+                if revision is not None:
+                    if not name or not isinstance(revision, str) or not re.fullmatch(
+                            r"(?:[0-9a-f]{40}|[0-9a-f]{64})", revision):
+                        raise ValueError("a pinned revision requires a checkout and a full commit ID")
+                    from .revisions import revision_control_digest
+                    try:
+                        expected_digest = revision_control_digest(self.work_dir, revision, read_as_user=self.work_user)
+                    except (OSError, subprocess.SubprocessError) as exc:
+                        raise ValueError("could not read the pinned commit in the practice repository") from exc
+                module = data.get("module")
+                if module is not None and not isinstance(module, str):
+                    raise ValueError("trial module must be a name")
+                if name is None and module == "work.fold" and self.snapshot_store is not None:
+                    # Python may have imported these files before the first
+                    # action. A concurrent edit must not certify the new code.
+                    try:
+                        files = control_files(self.work_dir, read_as_user=self.work_user)
+                        expected_digest = control_digest(files) if files else None
+                    except (OSError, RuntimeError, subprocess.SubprocessError) as exc:
+                        self.record(event="work_snapshot_error", error=repr(exc))
                 self.trial_id = secrets.token_urlsafe(24)
                 self.trial_checkout = name
+                self.trial_module = module
+                self.trial_revision = revision
+                self.trial_expected_digest = expected_digest
+                self.trial_started_this_episode = True
                 self.trial_deadline = monotonic() + timeout + 5  # allow child startup and timeout cleanup
                 return {"id": self.trial_id}
             if path == "/actor/observe":
@@ -409,9 +486,17 @@ class Session:
                     obs = {**self.frame, "stall_seconds_left": round(self.timeout - waited, 1)}
                 if self.trial_id is not None and monotonic() < self.trial_deadline:
                     obs["trial_active"] = True
+                if trial_id is not None:
+                    # These identify experiments in the researcher's ledger.
+                    # The executable chooses its motions from sensor data.
+                    obs.pop("garment_id", None)
+                    obs.pop("placement_id", None)
                 return obs
             if path == "/actor/review":
                 return self._review(data)
+            if path == "/actor/budget":
+                # Reading the budget also works while a garment resets or an action is in flight.
+                return {"episodes_left": 0 if self.ended else self.episodes - self.episode - 1}
             if path == "/actor/history":
                 return {"episodes": [dict(row) for row in self.history]}
             if path == "/actor/trail":
@@ -558,7 +643,10 @@ class Session:
                 if "practice_checkout" in data:
                     raise ValueError("select the checkout when starting a revision trial")
                 checkout_name = self.trial_checkout
-                if self.snapshot_store is not None and self.work_dir is not None:
+                digest = None
+                live_policy = trial_id is not None and checkout_name is None and self.trial_module == "work.fold"
+                expected = self.trial_expected_digest if trial_id is not None else None
+                if self.snapshot_store is not None and (not live_policy or expected is not None):
                     try:
                         digest = self.snapshot_store.record(
                             self.work_dir.parent if checkout_name else self.work_dir,
@@ -567,7 +655,16 @@ class Session:
                             read_as_user=self.work_user,
                             allow_empty=checkout_name is None,
                             subdirs=("scratch", checkout_name, "work") if checkout_name else (),
+                            **({"expected_digest": expected} if expected is not None else {}),
                         )
+                    except ChangedControlFiles as exc:
+                        # A live process may still have the earlier Python loaded.
+                        # Keep its action, but never verify the edit on disk.
+                        if checkout_name:
+                            raise ValueError("could not verify practice checkout control files") from exc
+                        self.submitted_digests.add(exc.digest)
+                        self.record(event="work_changed_during_trial", episode=self.episode,
+                                    step=self.steps, expected=expected, observed=exc.digest)
                     except Exception as exc:
                         self.record(event="work_snapshot_error", error=repr(exc))
                         if checkout_name:
@@ -576,9 +673,15 @@ class Session:
                         if checkout_name and not digest:
                             raise ValueError("no control files found in practice checkout")
                         if digest:
-                            self.episode_digest = digest
                             self.record(event="work_verified", episode=self.episode,
                                         step=self.steps, digest=digest)
+                self.episode_digest = digest
+                if self.practice_pool is not None:
+                    source = (trial_id, self.trial_module, self.trial_revision) if trial_id else (None, None, None)
+                    self.submitted_sources.add(source)
+                    self.submitted_digests.add(digest)
+                    if live_policy:
+                        self.submitted_digests.add(expected)
                 self.record(event="submit", frame=self.frame["frame"], targets=rows)
                 self.pending.extend(rows)
                 self.frame = None
@@ -666,6 +769,9 @@ class Session:
                         return {"shutdown": True}
                     self.episode += 1
                     self.steps = 0
+                    self.submitted_sources.clear()
+                    self.submitted_digests.clear()
+                    self.trial_started_this_episode = False
                     if self.review_dir is not None:
                         self.review_dir.cleanup()
                         self.review_dir = None
@@ -719,6 +825,11 @@ class Session:
             if not self.started:
                 raise ValueError("simulator must request a task first")
             if path == "/reset":
+                if self.practice_pool is not None:
+                    garment_info = data.get("garment_info") or {}
+                    poses = garment_info.get("object_initial_pose") if isinstance(garment_info, dict) else None
+                    if isinstance(poses, dict) and poses.get("Garment") is not None:
+                        self.placement_id = self._placement_id(poses["Garment"])
                 self.record(event="reset", episode=self.episode,
                             start_index=self.start_index, start_attempt=self.start_attempt,
                             garment_info=data.get("garment_info"),
@@ -808,6 +919,8 @@ class Session:
                 }
                 if self.practice_pool is not None:
                     cur = self.tasks[self.start_index]
+                    self.frame["garment_id"] = self.garment_id
+                    self.frame["placement_id"] = self.placement_id
                     self.frame["practice_category"] = cur["kind"]
                     self.frame["practice_garment_index"] = cur["garment_index"]
                     if cur.get("demo") is not None:
@@ -832,7 +945,7 @@ def server_for(session, port):
             if path.startswith("/trial/"):
                 trial_id, _, route = path[len("/trial/"):].partition("/")
                 path = "/" + route
-            if path in ("/actor/observe", "/actor/submit", "/actor/spec", "/actor/reset", "/actor/history",
+            if path in ("/actor/observe", "/actor/submit", "/actor/spec", "/actor/reset", "/actor/history", "/actor/budget",
                         "/actor/demo", "/actor/trail", "/actor/review", "/actor/start_trial", "/actor/end_trial"):
                 route = path
             elif trial_id is None and path.startswith(simulator_prefix + "/"):

@@ -397,8 +397,8 @@ class FinalizeTest(unittest.TestCase):
             report = finalize(ws, rows, "20261205T000000Z")
             out = work / "logs" / "session-20261205T000000Z"
             self.assertEqual((out / "episodes.tsv").read_text().splitlines()[1:], [
-                "0\tpant_long\t3\t0\t0\t361\treset\tabc1234567\t101\t0",
-                "1\tpant_short\t0\t1\t0\t89\tsuccess\t\t\t",
+                "0\tpant_long\t3\t0\t0\t361\treset\tabc1234567\t101\t0" + "\t" * 6,
+                "1\tpant_short\t0\t1\t0\t89\tsuccess\t\t\t" + "\t" * 6,
             ])
             self.assertEqual((report["episodes"], report["folded"]), (2, 1))
             self.assertEqual(report["scratch_logs"], ["runs/results.log"])

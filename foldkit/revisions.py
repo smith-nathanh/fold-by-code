@@ -2,8 +2,11 @@
 from contextlib import contextmanager
 import os
 from pathlib import Path
+import re
 import subprocess
 from tempfile import TemporaryDirectory
+
+from .control_identity import control_digest, is_control_file
 
 
 def resolve_revision(work_dir: Path, revision: str) -> str:
@@ -38,6 +41,28 @@ def resolve_policy_revision(work_dir: Path, revision: str) -> str:
     if entries.get(path) not in ("100644", "100755"):
         raise ValueError(f"work/ revision {revision!r} ({commit[:10]}) has no runnable work.fold entrypoint")
     return commit
+
+
+def revision_control_digest(work_dir: Path, commit: str, *, read_as_user=None) -> str:
+    """Hash committed regular Python control files with the bridge snapshot format."""
+    if not re.fullmatch(r"[0-9a-f]{40}|[0-9a-f]{64}", commit):
+        raise ValueError("expected a full pinned work/ commit ID")
+    prefix = ["sudo", "-n", "-u", read_as_user] if read_as_user else []
+    git = [*prefix, "git", "-C", str(Path(work_dir).absolute())]
+
+    def read(*args):
+        return subprocess.check_output([*git, *args], cwd="/", stderr=subprocess.PIPE, timeout=15)
+
+    files = {}
+    for record in read("ls-tree", "-rz", commit).split(b"\0"):
+        if not record:
+            continue
+        metadata, name = record.split(b"\t", 1)
+        mode, _, oid = metadata.split()
+        path = os.fsdecode(name)
+        if mode in (b"100644", b"100755") and is_control_file(Path(path)):
+            files[path] = read("cat-file", "blob", oid.decode("ascii"))
+    return control_digest(files)
 
 
 @contextmanager

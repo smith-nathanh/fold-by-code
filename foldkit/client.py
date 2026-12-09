@@ -65,6 +65,18 @@ class Robot:
             return cwd / "work"
         return Path(__file__).resolve().parent.parent / "work"
 
+    def _session_info(self):
+        session = Path(__file__).resolve().parent.parent / "session.json"
+        if not session.is_file():
+            session = self._work_dir().parent / "session.json"
+        return json.loads(session.read_text()) if session.is_file() else {}
+
+    def budget(self):
+        """Remaining seconds, new episodes, model calls and estimated USD. None means unknown."""
+        from .budget import remaining_budget
+        episode = self._post("/actor/budget", {})
+        return remaining_budget(self._session_info(), episode["episodes_left"])
+
     def _annotate(self, obs):
         if obs.get("joints"):
             if obs.get("effort"):
@@ -76,12 +88,9 @@ class Robot:
                                          for arm in ("left", "right")}
             except RuntimeError:
                 pass  # no scene calibration from this simulator
-        session = Path(__file__).resolve().parent.parent / "session.json"
-        if not session.is_file():
-            session = self._work_dir().parent / "session.json"
-        if session.is_file():
-            deadline = json.loads(session.read_text())["deadline_unix"]
-            obs["session_seconds_left"] = round(deadline - time.time(), 1)
+        deadline = self._session_info().get("deadline_unix")
+        if deadline is not None:
+            obs["session_seconds_left"] = round(max(0, deadline - time.time()), 1)
         return obs
 
     def spec(self):
@@ -114,8 +123,9 @@ class Robot:
         `reset`, `budget`, ...) and code (a short digest of the work/ control files
         that last ran in it, None if nothing was submitted). Practice-pool sessions
         add category, garment_index and demo (when the start came from a
-        demonstration), and practice adds checks_passed: the scorer's
-        per-condition flags when the episode ended. The running episode is not listed.
+        demonstration), run_kind, garment_id, placement_id and execution
+        provenance. Practice checks_passed holds the final scorer flags.
+        The running episode is not listed.
         """
         return self._post("/actor/history", {})["episodes"]
 
@@ -152,7 +162,7 @@ class Robot:
         ..., or `not_finished` when the module returned with the episode still
         open), steps, returncode, the ends of stdout and stderr, the practice
         labels, `episodes_left`, `session_seconds_left` (when available), and in
-        practice the final fold_checks. montage="scratch/x.png"
+        practice the final fold_checks and budget (also printed to stderr). montage="scratch/x.png"
         also writes the overhead view every 60 steps plus the final frame, left
         to right then top to bottom, as one image. The module is stopped after
         timeout seconds; left as None, that is long enough for a full-length
@@ -172,14 +182,21 @@ class Robot:
             from .revisions import policy_revision
             checkout = policy_revision(self._work_dir(), revision)
         with checkout as (commit, workspace):
-            return self._run_trial(category, garment_index, same_start, module, montage,
-                                   timeout if timeout is not None else 60 + 0.4 * facts["action_budget"],
-                                   review, practice_start, commit, workspace, "practice_pool" in facts, start_frame)
+            result = self._run_trial(category, garment_index, same_start, module, montage,
+                                     timeout if timeout is not None else 60 + 0.4 * facts["action_budget"],
+                                     review, practice_start, commit, workspace, "practice_pool" in facts, start_frame)
+        session = self._session_info()
+        if "practice_pool" in facts or session.get("phase") == "practice":
+            from .budget import budget_line, remaining_budget
+            result["budget"] = remaining_budget(session, result.get("episodes_left"))
+            print(budget_line(result["budget"]), file=sys.stderr, flush=True)
+        return result
 
     @contextmanager
-    def _trial_connection(self, frame, workspace, timeout):
+    def _trial_connection(self, frame, workspace, timeout, revision=None, module="work.fold"):
         binding = self._post("/actor/start_trial", {
             "frame": frame, "checkout": workspace.name if workspace else None, "timeout": timeout,
+            "revision": revision, "module": module,
         })
         runner = Robot(f"{self.url}/trial/{binding['id']}")
         try:
@@ -205,7 +222,8 @@ class Robot:
                 wrong_garment = garment_index is not None and garment_index != obs["practice_garment_index"]
                 if wrong_category or wrong_garment or obs["start_index"] < previous_starts:
                     raise RuntimeError("a different Train start was already loading; retry the requested trial")
-        result = {key: obs[key] for key in ("episode", "start_index", "practice_category", "practice_garment_index")
+        result = {key: obs[key] for key in ("episode", "start_index", "garment_id", "placement_id",
+                                            "practice_category", "practice_garment_index")
                   if key in obs}
         if obs.get("done"):
             for key in ("episodes_left", "session_seconds_left"):
@@ -213,7 +231,7 @@ class Robot:
                     result[key] = obs[key]
             return {**result, "reason": obs.get("reason"), "steps": 0, "returncode": None,
                     "error": "the simulator ended the episode before the policy ran"}
-        connection = self._trial_connection(obs["frame"], workspace, timeout) if train else nullcontext(self)
+        connection = self._trial_connection(obs["frame"], workspace, timeout, commit, module) if train else nullcontext(self)
         with connection as runner:
             return runner._execute_trial(obs, result, module, montage, timeout, review, commit, workspace)
 
@@ -265,19 +283,37 @@ class Robot:
                 result["montage"] = str(montage)
         return result
 
-    def compare(self, baseline, candidate, *, category, garment_index, pairs=2, fresh=1, timeout=None,
-                review=False):
+    def coverage(self, revision="HEAD", candidate=None):
+        """Summarize recorded Train attempts for one or two work/ revisions, without resetting."""
+        from .coverage import policy_coverage
+        if "practice_pool" not in self._post("/actor/spec", {}):
+            raise ValueError("coverage is available only in Train practice")
+        return policy_coverage(self._work_dir(), self.history(), revision, candidate)
+
+    def compare(self, baseline, candidate, *, category=None, garment_index=None, garments=None,
+                pairs=2, fresh=1, timeout=None, review=False):
         """Yield one result per Train episode, tagged baseline, candidate or fresh.
 
-        Run both commits on each of `pairs` placements of one garment, then run
-        just the candidate on `fresh` additional placements. Iterate from the
-        practice workspace. Each result includes the commit and session start_index.
+        For each selected Train garment, run both commits on paired placements,
+        then just the candidate on fresh ones. Pass a single category and index,
+        or garments=[(category, garment_index), ...] in the desired order.
         """
-        from .revisions import resolve_policy_revision
+        from .revisions import resolve_policy_revision, revision_control_digest
         facts = self._post("/actor/spec", {})
         pool = facts.get("practice_pool", {})
-        if category not in pool or type(garment_index) is not int or not 0 <= garment_index < pool[category]:
-            raise ValueError("choose a category and garment_index from the Train practice pool")
+        if garments is None:
+            garments = [(category, garment_index)]
+        elif category is not None or garment_index is not None:
+            raise ValueError("pass either garments or a single category and garment_index")
+        garments = list(garments)
+        if not garments:
+            raise ValueError("select at least one Train garment")
+        for garment in garments:
+            if not isinstance(garment, (tuple, list)) or len(garment) != 2:
+                raise ValueError("each Train garment must be a (category, garment_index) pair")
+            cat, index = garment
+            if not isinstance(cat, str) or cat not in pool or type(index) is not int or not 0 <= index < pool[cat]:
+                raise ValueError("choose a category and garment_index from the Train practice pool")
         if type(pairs) is not int or pairs < 1 or type(fresh) is not int or fresh < 0:
             raise ValueError("pairs must be a positive integer and fresh a nonnegative integer")
         if facts["max_attempts_per_start"] < 2:
@@ -285,21 +321,35 @@ class Robot:
         work = self._work_dir()
         baseline = resolve_policy_revision(work, baseline)
         candidate = resolve_policy_revision(work, candidate)
+        different = revision_control_digest(work, baseline) != revision_control_digest(work, candidate)
+        if not different:
+            print("Both revisions have identical Python control files. Running the requested repeats.",
+                  file=sys.stderr, flush=True)
         obs = self.observe()
         if obs.get("trial_active"):
             raise RuntimeError("a practice trial is already running")
         use_current = (not obs.get("done") and obs["step"] == 0 and obs["start_attempt"] == 0
                        and "practice_demo" not in obs
-                       and obs.get("practice_category") == category
-                       and obs.get("practice_garment_index") == garment_index)
-        needed = 2 * pairs + fresh
+                       and obs.get("practice_category") == garments[0][0]
+                       and obs.get("practice_garment_index") == garments[0][1])
+        needed = len(garments) * (2 * pairs + fresh)
         available = obs["episodes_left"] + int(use_current)
         if needed > available:
-            raise ValueError(f"comparison needs {needed} episodes; {available} available for this garment")
+            raise ValueError(f"comparison needs {needed} episodes; {available} available for the selected garments")
+        for n, (category, garment_index) in enumerate(garments):
+            frame = obs["frame"] if n == 0 and use_current else None
+            for row in self._compare_garment(baseline, candidate, category, garment_index,
+                                             pairs, fresh, frame, timeout, review):
+                row["control_code_changed"] = different
+                yield row
+                if row.get("comparison_stopped"):
+                    return
+
+    def _compare_garment(self, baseline, candidate, category, garment_index, pairs, fresh, frame, timeout, review):
         garment = dict(category=category, garment_index=garment_index)
         for i in range(pairs + fresh):
             paired = i < pairs
-            start = {"start_frame": obs["frame"]} if i == 0 and use_current else garment
+            start = {"start_frame": frame} if i == 0 and frame is not None else garment
             runs = (("baseline", baseline), ("candidate", candidate)) if paired else (("fresh", candidate),)
             for role, revision in runs:
                 row = self.trial(revision=revision, timeout=timeout, review=review, **start)
