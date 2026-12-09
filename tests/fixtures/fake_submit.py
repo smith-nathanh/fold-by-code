@@ -42,5 +42,10 @@ else:
         "status": "error: billing" if fatal else "completed",
         "text": "You have no credits remaining" if fatal else "",
         "usage": {"total_cost_usd": 2.5, "total_input_tokens": 10, "num_turns": 3}}))
+    if os.environ.get("FAKE_RESET_STALL"):
+        reason = "simulator_reset_stall_120s"
+        (work.parent / "episode.jsonl").write_text(
+            json.dumps({"event": "episode_end", "episode": 19, "reason": reason}) + "\n"
+            + json.dumps({"event": "end", "reason": reason}) + "\n")
     if os.environ.get("FAKE_JOB_FAILS"):
         sys.exit(1)  # the job failed after the session's result was fetched

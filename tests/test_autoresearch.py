@@ -268,10 +268,29 @@ class LoopTest(unittest.TestCase):
             state = json.loads((tmp / "run/state.json").read_text())
             self.assertEqual((state["completed_rounds"], state["total_cost_usd"]), (0, 2.5))
             self.assertEqual(state["pending_eval"]["round"], 1)
-            self.run_loop(tmp, "--max-rounds", "1")
+            # The saved practice used the entire model cap. Its Dev retry is model-free.
+            self.run_loop(tmp, "--max-rounds", "2", "--max-total-cost", "2.50")
             state = json.loads((tmp / "run/state.json").read_text())
             self.assertEqual((state["completed_rounds"], state["total_cost_usd"]), (1, 2.5))
             self.assertEqual(len([c for c in self.calls(tmp) if "--eval-suite" not in c]), 1)
+
+    def test_simulator_interruption_survives_scoring_and_reaches_next_round(self):
+        with TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            proc = self.run_loop(tmp, "--max-rounds", "2", env={"FAKE_RESET_STALL": "1"})
+            note = "The simulator stopped during episode 20 (simulator_reset_stall_120s)."
+            self.assertIn(note, proc.stdout)
+            state_file = tmp / "run/state.json"
+            state = json.loads(state_file.read_text())
+            self.assertEqual((state["completed_rounds"], state["total_cost_usd"]), (1, 2.5))
+            self.assertIn("Stopping before the next paid practice round", proc.stdout)
+            self.assertIn(note, (tmp / "run/results.tsv").read_text())
+            self.assertEqual(state["history"][0].pop("practice_interruption"), note)
+            # Older saved runs, such as E010 round five, only have the simulator log.
+            state_file.write_text(json.dumps(state))
+            self.run_loop(tmp, "--max-rounds", "2")
+            self.assertIn("Round 1 practice was interrupted. " + note,
+                          (tmp / "run/round-02-dev-report.md").read_text())
 
     def test_cut_off_session_records_spend_and_is_not_scored(self):
         with TemporaryDirectory() as raw:

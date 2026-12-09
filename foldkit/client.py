@@ -43,7 +43,7 @@ class Robot:
         practice_start=i replays a Train start_index from this session.
         Returns the new episode's first frame. Raises if no episodes are left.
         """
-        body = {}
+        body = {"follow_restarts": True}
         if same_start:
             body["same_start"] = True
         if category is not None:
@@ -54,7 +54,13 @@ class Robot:
             body["demo"] = demo
         if practice_start is not None:
             body["practice_start"] = practice_start
-        return self._annotate(self._post("/actor/reset", body))
+        obs = self._post("/actor/reset", body)
+        while "pending_reset_episode" in obs:
+            # Recovery may take more than one HTTP timeout. Observing the
+            # requested episode cannot accidentally allocate another placement.
+            obs = self._post("/actor/observe", {"reset_episode": obs["pending_reset_episode"],
+                                                "practice_start": practice_start, "follow_restarts": True})
+        return self._annotate(obs)
 
     @staticmethod
     def _work_dir():

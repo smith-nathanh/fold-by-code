@@ -37,6 +37,7 @@ from foldkit.autoresearch import (
     format_cat_cell,
     handover_problems,
     only_split,
+    practice_interruption,
     render_history,
 )
 from foldkit.eval_suite import CATEGORIES, render_dev_output, render_dev_report
@@ -185,11 +186,16 @@ def main():
         ], dry_run=False)
         return json.loads((_latest_subdir(res, "suite-") / "suite-summary.json").read_text())
 
-    def record(round_num: int, work: Path, summary: dict, cost: float, label: str, note: str):
+    def record(round_num: int, work: Path, summary: dict, cost: float, label: str, note: str,
+               interruption: str | None = None):
         file = run_dir / f"round-{round_num:02d}-summary.json"
         file.write_text(json.dumps(summary, indent=2))
-        state["history"].append({"round": round_num, "commit": _head(work), "only": args.only if round_num else None,
-                                 "work": str(work), "summary_file": str(file)})
+        entry = {"round": round_num, "commit": _head(work), "only": args.only if round_num else None,
+                 "work": str(work), "summary_file": str(file)}
+        if interruption:
+            entry["practice_interruption"] = interruption
+            note += f". Practice interrupted. {interruption}"
+        state["history"].append(entry)
         _record_row(tsv_path, round_num, args.model if round_num else "baseline", (args.only or "all") if round_num else "-",
                     "train_pool" if round_num else "-", summary, cost, label, note)
 
@@ -227,10 +233,6 @@ def main():
               flush=True)
 
     for round_idx in range(state["completed_rounds"] + 1, args.max_rounds + 1):
-        if state["total_cost_usd"] >= args.max_total_cost:
-            print(f"Stopping: total spend ${state['total_cost_usd']:.2f} >= ${args.max_total_cost:.2f}.", flush=True)
-            break
-
         pending = state.get("pending_eval")
         if pending and pending.get("round") == round_idx and Path(pending["practice_dir"]).is_dir():
             failure = actor_failure(Path(pending["practice_dir"]))
@@ -244,9 +246,16 @@ def main():
             round_cost = float(pending.get("round_cost", 0.0))
             print(f"\n=== Round {round_idx}: resuming Dev verifier for {practice_dir} ===", flush=True)
         else:
+            if state["total_cost_usd"] >= args.max_total_cost:
+                print(f"Stopping: total spend ${state['total_cost_usd']:.2f} >= ${args.max_total_cost:.2f}.", flush=True)
+                break
             history = [{**h, "summary": _summary_of(h)} for h in state["history"]]
             report = ""
             if history:
+                last = history[-1]
+                if last["round"] and "practice_interruption" not in last and last.get("work"):
+                    # Runs recorded before simulator interruptions were included in state.json.
+                    last["practice_interruption"] = practice_interruption(Path(last["work"]).parent)
                 previous = history[-2]["summary"] if len(history) > 1 else None
                 report = render_history(history) + "\n" + render_dev_report(history[-1]["summary"], previous)
                 problems = state.get("handover_problems") or []
@@ -324,6 +333,9 @@ def main():
             save_state()
 
         work = practice_dir / "work"
+        interruption = practice_interruption(practice_dir)
+        if interruption:
+            print(f"Round {round_idx} practice was interrupted. {interruption}", flush=True)
         print(f"=== Round {round_idx}: zero-shot Dev verifier (no model) ===", flush=True)
         summary = dev_eval(work)
         before = _summary_of(state["history"][-1])["folded"] if state["history"] else 0
@@ -334,7 +346,7 @@ def main():
                 f"provides ({leak}). Remove it from the library; keep such code in scratch/ or tests.")
         state["handover_problems"] = failed_checks
         _copy_work(work, current)
-        record(round_idx, work, summary, round_cost, "SCORED", f"folds {before} -> {summary['folded']}")
+        record(round_idx, work, summary, round_cost, "SCORED", f"folds {before} -> {summary['folded']}", interruption)
         state["pending_eval"] = None
         state["completed_rounds"] = round_idx
         save_state()
@@ -342,6 +354,9 @@ def main():
         print(f"Round {round_idx}: dev {before} -> {summary['folded']}/{summary['total']} [{cats}] | "
               f"round_cost=${round_cost:.2f} | total_cost=${state['total_cost_usd']:.2f} | work: {work}",
               flush=True)
+        if interruption and round_idx < args.max_rounds:
+            print("Stopping before the next paid practice round because simulator recovery failed.", flush=True)
+            break
 
     if state["history"]:
         best = max(state["history"], key=lambda h: (_summary_of(h)["folded"], h["round"]))

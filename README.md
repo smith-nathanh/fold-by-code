@@ -129,6 +129,10 @@ python scripts/autoresearch.py \
 
 The loop prints where each round's `work/` is and which round scored best; `<run>/current` is always the latest round's, not the best. Every session continues from the one before it and is told each earlier round's Dev score. Nothing is promoted or discarded automatically.
 
+During practice, a garment change that produces no first frame for 120 seconds triggers a simulator restart on the same placement. Once a usable episode finishes, the next interruption gets a fresh allowance of three restarts. If practice ends because the simulator cannot recover, the loop scores the saved library, records the interruption and stops before starting another paid round.
+
+During evaluation, completed trials keep their outcomes. The verifier retries an interrupted start and publishes the final score once every scheduled start has an outcome. If recovery fails, `suite-progress.json` records how far it got. Rerunning the experiment command resumes the pending Dev evaluation with the saved policy and incurs no additional practice spend for that round.
+
 The simulator uses the pinned LeHome fork revision `5ea947ed83abf414180f4c503dbb31b9d6aa39f8` inside [IliaLarchenko/lehome_solution](https://github.com/IliaLarchenko/lehome_solution) (`ca73828d82b61ad6cf60a0069f67892359a902d7`).
 
 ## Related work

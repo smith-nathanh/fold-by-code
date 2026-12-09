@@ -752,23 +752,23 @@ class SimSupervisorRecoveryTest(unittest.TestCase):
             session.finish("done")
         worker.join(3)
 
-    def test_sim_supervisor_auto_restarts_deadlocked_simulator(self):
+    def test_sim_supervisor_replays_four_stalled_garment_changes(self):
         pool = {
             "pant_short": ["Pant_Short_Seen_0"],
             "pant_long": ["Pant_Long_Seen_0"],
         }
-        session = Session("Pant_Short_Seen_0", "pant_short", 0, 5, io.StringIO(),
-                          timeout=8, episodes=3, practice_pool=pool, seed_base=100)
+        categories = ["pant_short", "pant_long", "pant_short", "pant_long", "pant_short"]
+        session = Session("Pant_Short_Seen_0", "pant_short", 0, 1, io.StringIO(),
+                          timeout=8, episodes=len(categories), practice_pool=pool, seed_base=100)
         with TemporaryDirectory() as tmpdir, server_for(session, 0) as server:
             tmp = Path(tmpdir)
-            marker = tmp / "stalled_once"
             fake_sim = tmp / "fake_sim.py"
             fake_sim.write_text(
                 "import json, os, sys, time\n"
                 "from pathlib import Path\n"
                 "from urllib.request import Request, urlopen\n"
                 "url = sys.argv[1]\n"
-                "marker = Path(sys.argv[2])\n"
+                "directory = Path(sys.argv[2])\n"
                 "sid = str(os.getpid())\n"
                 "def post(p, b):\n"
                 "    req = Request(url + p, json.dumps({'session_id': sid, **b}).encode(), {'Content-Type': 'application/json'})\n"
@@ -780,9 +780,12 @@ class SimSupervisorRecoveryTest(unittest.TestCase):
                 "while True:\n"
                 "    task = post('/next_task', {})\n"
                 "    if task.get('shutdown'): break\n"
-                "    if task['ep_idx'] == 1 and not marker.exists():\n"
-                "        marker.write_text('stalled')\n"
-                "        time.sleep(60)\n"
+                "    if task['ep_idx'] > 0:\n"
+                "        marker = directory / str(task['ep_idx'])\n"
+                "        if not marker.exists():\n"
+                "            marker.write_text(json.dumps(task))\n"
+                "            time.sleep(60)\n"
+                "        assert json.loads(marker.read_text()) == task, 'restart changed the placement'\n"
                 "    post('/reset', {})\n"
                 "    while not post('/infer', obs).get('stop'): pass\n"
             )
@@ -793,11 +796,10 @@ class SimSupervisorRecoveryTest(unittest.TestCase):
                 target=lambda: sup_rc.append(
                     supervise(
                         server.simulator_url,
-                        [sys.executable, str(fake_sim), server.simulator_url, str(marker)],
+                        [sys.executable, str(fake_sim), server.simulator_url, str(tmp)],
                         tmp / "sim.log",
                         reset_stall_s=0.35,
                         boot_stall_s=5.0,
-                        max_restarts=2,
                         poll_interval=0.08,
                     )
                 )
@@ -805,19 +807,20 @@ class SimSupervisorRecoveryTest(unittest.TestCase):
             sup.start()
             robot = Robot(f"http://127.0.0.1:{server.server_port}")
             try:
-                obs0 = robot.observe()
-                self.assertEqual((obs0["episode"], obs0["practice_category"]), (0, "pant_short"))
-                obs1 = robot.reset(category="pant_long")
-                self.assertEqual((obs1["episode"], obs1["episodes_left"], obs1["practice_category"]),
-                                 (1, 1, "pant_long"))
+                for episode, category in enumerate(categories):
+                    obs = robot.reset(category=category) if episode else robot.observe()
+                    self.assertEqual((obs["episode"], obs["practice_category"]), (episode, category))
+                    self.assertEqual(obs["episodes_left"], len(categories) - episode - 1)
+                    self.assertEqual(robot.submit(obs["frame"], [[0] * 12])["reason"], "budget")
+                self.assertEqual(session.ended, "budget")
+            finally:
                 with session.changed:
                     session.finish("done")
-            finally:
                 sup.join(8)
                 server.shutdown()
                 listener.join(5)
             self.assertEqual(sup_rc, [0])
-            self.assertIn("restarting simulator (1/2)", (tmp / "sim.log").read_text())
+            self.assertEqual((tmp / "sim.log").read_text().count("restarting simulator (1/3)"), 4)
 
 
 class FoldChecksTest(unittest.TestCase):

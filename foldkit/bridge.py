@@ -135,6 +135,8 @@ class Session:
         self.changed = Condition()
         self.started = False
         self.restarting_sim = False
+        self.sim_restarts = 0
+        self.last_usable_episode = -1
         self.reset_started_at = None
         self.actor_reset_allowed = True
         self.session = None
@@ -270,11 +272,29 @@ class Session:
                 return candidate
         return (self.start_index + 1) % n
 
-    def _reset_observation(self, practice_start):
-        if practice_start is not None and practice_start != self.start_index:
+    def _wait_for_reset(self, wanted, data):
+        restarts = self.sim_restarts
+
+        def ready():
+            return (self.ended or self.episode > wanted
+                    or (self.episode == wanted and (self.frame or self.episode_ended)))
+
+        follow = data.get("follow_restarts") is True
+        if not self.changed.wait_for(lambda: ready() or (follow and self.sim_restarts != restarts),
+                                     self.reset_timeout):
+            raise TimeoutError("the simulator did not start the requested episode")
+        if self.episode > wanted:
+            raise ValueError("the requested reset has already been superseded")
+        if not ready():
+            # Let the client open another bounded HTTP wait on this episode
+            # while the watchdog starts a fresh simulator.
+            return {"pending_reset_episode": wanted}
+        if data.get("practice_start") is not None and data["practice_start"] != self.start_index:
             raise ValueError("a different start was already being loaded; retry the requested practice_start")
         if self.frame is None:
             return self.status()
+        if self.steps:
+            raise ValueError("the requested starting frame has already been consumed")
         return {**self.frame, "stall_seconds_left": self.timeout}
 
     def record(self, **event):
@@ -311,6 +331,10 @@ class Session:
     def finish_episode(self, reason, session_over=False):
         if self.episode_ended is None:
             self.episode_ended = reason
+            if self.last_observation is not None and reason in ("success", "budget", "reset", "simulator_unstable"):
+                # Preserve evidence of a usable episode even if the watchdog's next
+                # poll is already waiting on the following garment.
+                self.last_usable_episode = self.episode
             if reason == "success":
                 self.starts_folded.add(self.start_index)
             if reason not in ("success", "budget"):
@@ -477,6 +501,13 @@ class Session:
                 self.trial_deadline = monotonic() + timeout + 5  # allow child startup and timeout cleanup
                 return {"id": self.trial_id}
             if path == "/actor/observe":
+                if "reset_episode" in data:
+                    wanted = data["reset_episode"]
+                    latest = self.episode + 1 if self.next_wanted else self.episode
+                    if (trial_id is not None or not self.actor_reset_allowed or type(wanted) is not int
+                            or not 0 <= wanted <= latest):
+                        raise ValueError("an existing reset episode is required")
+                    return self._wait_for_reset(wanted, data)
                 if not self.changed.wait_for(lambda: self.frame or self.episode_ended, self.timeout):
                     raise TimeoutError("no simulator observation arrived")
                 if self.frame is None:
@@ -543,18 +574,9 @@ class Session:
                 # If a reset or simulator restart is already in flight and has not
                 # delivered frame 0 yet, wait for it instead of burning another episode.
                 if self.next_wanted:
-                    wanted = self.episode + 1
-                    if not self.changed.wait_for(
-                            lambda: self.ended or (self.episode == wanted and (self.frame or self.episode_ended)),
-                            self.reset_timeout):
-                        raise TimeoutError("the simulator did not start the next episode")
-                    return self._reset_observation(practice_start)
+                    return self._wait_for_reset(self.episode + 1, data)
                 if self.started and self.episode_ended is None and self.steps == 0 and self.frame is None:
-                    if not self.changed.wait_for(
-                            lambda: self.ended or self.frame or self.episode_ended,
-                            self.reset_timeout):
-                        raise TimeoutError("the simulator did not start the current episode")
-                    return self._reset_observation(practice_start)
+                    return self._wait_for_reset(self.episode, data)
                 if self.episode + 1 >= self.episodes:
                     raise ValueError("no episodes left in this session")
                 replay = None
@@ -622,11 +644,7 @@ class Session:
                 self.finish_episode("reset")
                 self.next_wanted = True
                 self.changed.notify_all()
-                if not self.changed.wait_for(
-                        lambda: self.ended or (self.episode == wanted and (self.frame or self.episode_ended)),
-                        self.reset_timeout):
-                    raise TimeoutError("the simulator did not start the next episode")
-                return self._reset_observation(practice_start)
+                return self._wait_for_reset(wanted, data)
             if path == "/actor/submit":
                 if self.frame is None or data.get("frame") != self.frame["frame"]:
                     raise ValueError("frame expired or already consumed")
@@ -704,6 +722,8 @@ class Session:
                 return {
                     "ended": self.ended,
                     "started": self.started,
+                    "connected": self.session is not None,
+                    "last_usable_episode": self.last_usable_episode,
                     "episode": self.episode,
                     "steps": self.steps,
                     "episode_ended": self.episode_ended,
@@ -713,6 +733,7 @@ class Session:
             if path == "/sim_restarting":
                 if self.ended:
                     return {"ended": self.ended, "restarting": False}
+                self.sim_restarts += 1
                 reason = data.get("reason") or "simulator_restarting"
                 self.record(event="sim_restarting", episode=self.episode,
                             start_index=self.start_index, start_attempt=self.start_attempt,
@@ -743,16 +764,17 @@ class Session:
                 return {}
 
             session = data.get("session_id", "default")
+            generation = self.sim_restarts
             if self.session is not None and session != self.session:
                 raise ValueError("bridge already assigned to another simulator")
             if path == "/ping":
                 return {}
             if path == "/next_task":
+                self.session = session  # May block below while the actor chooses a new start.
                 if self.restarting_sim:
                     if self.ended:
                         return {"shutdown": True}
                     self.restarting_sim = False
-                    self.session = session
                     self.started = True
                     self.reset_started_at = monotonic()
                     self.record(event="start", episode=self.episode,
@@ -763,9 +785,11 @@ class Session:
                     self.finish_episode("budget" if self.steps == self.budget else "simulator_ended")
                     # The simulator waits here, between episodes, until the actor
                     # asks for the next one.
-                    if not self.changed.wait_for(lambda: self.ended or self.next_wanted, self.timeout):
+                    if not self.changed.wait_for(
+                            lambda: self.ended or self.next_wanted or self.sim_restarts != generation,
+                            self.timeout):
                         self.finish("actor_timeout")
-                    if self.ended:
+                    if self.ended or self.sim_restarts != generation:
                         return {"shutdown": True}
                     self.episode += 1
                     self.steps = 0
@@ -815,7 +839,6 @@ class Session:
                         if self.choose_pose:
                             self.task["initial_pose"] = self.next_pose
                     self.next_same_start = False
-                self.session = session
                 self.started = True
                 self.reset_started_at = monotonic()
                 self.record(event="start", episode=self.episode,
@@ -927,9 +950,11 @@ class Session:
                         self.frame["practice_demo"] = cur["demo"]
                 self.frame_at = monotonic()
                 self.changed.notify_all()
-                if not self.changed.wait_for(lambda: self.pending or self.episode_ended, self.timeout):
+                if not self.changed.wait_for(
+                        lambda: self.pending or self.episode_ended or self.sim_restarts != generation,
+                        self.timeout):
                     self.finish("actor_timeout")
-                if self.episode_ended:
+                if self.episode_ended or self.sim_restarts != generation:
                     return {"stop": True}
             self.steps += 1
             return {"actions": self.pending.popleft()}

@@ -45,6 +45,9 @@ def render_history(history: list[dict]) -> str:
                      + " | ".join(cell(h, c) for c in cats) + " |")
     last = history[-1]
     lines += ["", f"The library in `work/` now is round {last['round']}'s (commit `{last.get('commit') or '?'}`)."]
+    for entry in history:
+        if entry.get("practice_interruption"):
+            lines += ["", f"Round {entry['round']} practice was interrupted. {entry['practice_interruption']}"]
     return "\n".join(lines) + "\n"
 
 
@@ -65,6 +68,31 @@ def extract_round_cost(practice_dir: Path) -> float:
             data = json.loads(file.read_text())
             total += float((data.get("usage") or {}).get("total_cost_usd", 0.0))
     return round(total, 4)
+
+
+def practice_interruption(practice_dir: Path) -> str | None:
+    """A terminal simulator failure, independent of whether the agent finished its notes."""
+    log = practice_dir / "episode.jsonl"
+    if not log.is_file():
+        return None
+    episode = None
+    with log.open() as events:
+        for line in events:
+            # Skip the high-volume action and sensor records.
+            if '"episode_end"' not in line and '"end"' not in line:
+                continue
+            try:
+                event = json.loads(line)
+            except json.JSONDecodeError:
+                continue  # A killed process can leave a partial last line.
+            if event.get("event") == "episode_end":
+                episode = event.get("episode")
+            if event.get("event") == "end":
+                reason = str(event.get("reason") or "")
+                if reason.startswith(("simulator_reset_stall_", "simulator_boot_stall_", "simulator_exited")):
+                    when = f" during episode {episode + 1}" if isinstance(episode, int) else ""
+                    return f"The simulator stopped{when} ({reason})."
+    return None
 
 
 def actor_failure(practice_dir: Path) -> str | None:

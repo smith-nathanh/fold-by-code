@@ -160,10 +160,7 @@ for i in {1..90}; do
 done
 uv run --locked python -m foldkit.sim_supervisor \
   --sim-url-file "$out/episode.jsonl.sim-url" \
-  --log "$out/sim.log" \
-  --reset-stall-s 40 \
-  --boot-stall-s 300 \
-  --max-restarts 3 &
+  --log "$out/sim.log" &
 sim=$!
 # Use the actor's own uid; no cloud keys in its environment. Only that uid can
 # enter the workspace. The two paths are ones the trial must find unreadable.

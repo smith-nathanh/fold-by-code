@@ -4,7 +4,9 @@ Runs the simulator in its own process group and polls the bridge's secret
 /sim_health endpoint. If Isaac Sim deadlocks during a garment switch/reset
 (no frame 0 within --reset-stall-s) or exits unexpectedly before the session
 ends, kills the stuck process group, tells the bridge /sim_restarting, and
-relaunches up to --max-restarts times without burning an episode slot.
+relaunches up to --max-restarts times between usable practice episodes.
+A failure before the first frame replays the same start. A mid-episode crash
+ends that attempt.
 """
 from __future__ import annotations
 
@@ -82,7 +84,8 @@ def supervise(
         # Running inside a non-main thread (e.g., unit tests).
         old_term = old_int = None
 
-    restarts = 0
+    consecutive_restarts = 0
+    last_usable_episode = -1
     try:
         with log_path.open("a", encoding="utf-8") as log_fh:
             while not stop_requested:
@@ -96,6 +99,9 @@ def supervise(
                 )
                 failure_reason: str | None = None
                 while not stop_requested:
+                    # The last bridge update can mark the session complete just before
+                    # the simulator exits. Read its state after checking the process.
+                    rc = proc.poll()
                     try:
                         health = _post(sim_url, "/sim_health")
                     except (URLError, OSError, TimeoutError):
@@ -105,25 +111,14 @@ def supervise(
                     if health.get("ended"):
                         stop_requested = True
                         break
-                    rc = proc.poll()
                     if rc is not None:
-                        # Re-check bridge once in case shutdown raced with sim exit.
-                        try:
-                            if _post(sim_url, "/sim_health").get("ended"):
-                                stop_requested = True
-                                break
-                        except (URLError, OSError, TimeoutError):
-                            stop_requested = True
-                            break
                         failure_reason = "simulator_exited" if rc == 0 else f"simulator_exited_{rc}"
                         break
                     awaiting = health.get("awaiting_first_frame_s")
                     if awaiting is not None and awaiting >= reset_stall_s:
                         failure_reason = f"simulator_reset_stall_{int(awaiting)}s"
                         break
-                    if (not health.get("started") or health.get("restarting")) and (
-                        time.monotonic() - launch_time >= boot_stall_s
-                    ):
+                    if not health["connected"] and time.monotonic() - launch_time >= boot_stall_s:
                         failure_reason = f"simulator_boot_stall_{int(time.monotonic() - launch_time)}s"
                         break
                     time.sleep(poll_interval)
@@ -133,11 +128,14 @@ def supervise(
 
                 _kill_proc_group(proc)
                 proc = None
-                if restarts < max_restarts:
-                    restarts += 1
+                if health["last_usable_episode"] > last_usable_episode:
+                    consecutive_restarts = 0
+                    last_usable_episode = health["last_usable_episode"]
+                if consecutive_restarts < max_restarts:
+                    consecutive_restarts += 1
                     msg = (
                         f"\n[supervisor] {failure_reason}; restarting simulator "
-                        f"({restarts}/{max_restarts})\n"
+                        f"({consecutive_restarts}/{max_restarts}) at episode {health['episode']}\n"
                     )
                     log_fh.write(msg)
                     log_fh.flush()
@@ -149,7 +147,8 @@ def supervise(
                         break
                     continue
 
-                msg = f"\n[supervisor] {failure_reason}; restart limit ({max_restarts}) reached\n"
+                msg = (f"\n[supervisor] {failure_reason} after {max_restarts} restarts without "
+                       f"a usable episode. Ending practice at episode {health['episode']}\n")
                 log_fh.write(msg)
                 log_fh.flush()
                 try:
@@ -172,7 +171,8 @@ def main() -> None:
     parser.add_argument("--log", type=Path, required=True)
     parser.add_argument("--reset-stall-s", type=float, default=120.0)
     parser.add_argument("--boot-stall-s", type=float, default=300.0)
-    parser.add_argument("--max-restarts", type=int, default=3)
+    parser.add_argument("--max-restarts", type=int, default=3,
+                        help="maximum simulator restarts without a usable practice episode in between")
     parser.add_argument("--poll-interval", type=float, default=2.0)
     parser.add_argument("cmd", nargs="*")
     args = parser.parse_args()

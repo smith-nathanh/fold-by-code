@@ -6,7 +6,8 @@ process using LeHome's in-place ``env.switch_garment()`` (~5s per mesh swap vs
 Executes a frozen Python module (e.g. ``work.fold``) with no LLM in the loop
 and writes:
 
-- ``suite-summary.json``: full evaluator-side breakdown by category & garment
+- ``suite-progress.json``: partial evaluator checkpoint while the suite is incomplete
+- ``suite-summary.json``: final evaluator-side breakdown by category & garment
 - ``dev-report.md``: sanitized report safe to hand to the next practice round
   (per-category pass rates, step counts, and module stdout/stderr summaries;
   never leaks garment filenames, Dev/Test seeds, poses, or scorer thresholds).
@@ -415,45 +416,42 @@ def run_task_batch(tasks: list[dict], *,
                         sim_exited_early = True
                         print(f"  [{garment} seed={task['seed']}] sim stopped early: {exc}", flush=True)
                         break
-                    if obs.get("done"):
-                        reason = obs.get("reason") or "unknown"
-                        if str(reason).startswith("simulator_exited"):
-                            sim_exited_early = True
-                            print(f"  [{garment} seed={task['seed']}] {reason}; will resume remaining tasks",
-                                  flush=True)
-                            break
-                        rec = {
-                            "garment": garment, "kind": kind, "seed": task["seed"],
-                            "pose": task.get("pose"), "episode_in_batch": idx,
-                            "returncode": -1, "done": True,
-                            "reason": reason, "error": f"start/reset failed: {reason}",
-                            "steps": obs.get("targets_issued", 0),
-                            "elapsed_s": round(time.time() - t0, 1),
-                            "stdout": "", "stderr": "",
-                        }
-                        results.append(rec)
-                        if on_episode:
-                            on_episode(rec)
-                        if obs.get("episodes_left", 0) == 0:
-                            break
-                        continue
-                    with session.changed:
-                        session.actor_reset_allowed = False
-                    try:
-                        rc, stdout, stderr, err = _run_module_cmd(
-                            actor_python, workspace, module, url, actor_user, timeout=module_timeout
-                        )
-                    finally:
-                        with session.changed:
-                            session.actor_reset_allowed = True
-                    try:
-                        after = robot.observe()
-                    except (RuntimeError, TimeoutError) as exc:
+                    if obs.get("episode") != idx or (obs.get("done") and obs.get("reason") != "success"):
+                        # A failed reset may return the previous episode's terminal
+                        # state. This scheduled policy trial has not started.
+                        print(f"  [{garment} seed={task['seed']}] no starting frame for "
+                              f"episode {idx}: episode={obs.get('episode')} reason={obs.get('reason')}",
+                              flush=True)
                         sim_exited_early = True
-                        print(f"  [{garment} seed={task['seed']}] post-episode observe failed: {exc}", flush=True)
                         break
+                    if obs.get("done"):
+                        # The scorer can recognize an already-folded start before
+                        # the policy has any action to take.
+                        after = obs
+                        rc, stdout, stderr, err = 0, "", "", None
+                    else:
+                        with session.changed:
+                            session.actor_reset_allowed = False
+                        try:
+                            rc, stdout, stderr, err = _run_module_cmd(
+                                actor_python, workspace, module, url, actor_user, timeout=module_timeout
+                            )
+                        finally:
+                            with session.changed:
+                                session.actor_reset_allowed = True
+                        try:
+                            after = robot.observe()
+                        except (RuntimeError, TimeoutError) as exc:
+                            sim_exited_early = True
+                            print(f"  [{garment} seed={task['seed']}] post-episode observe failed: {exc}", flush=True)
+                            break
                     done = bool(after.get("done"))
                     reason = after.get("reason") if done else "not_folded"
+                    if str(reason).startswith("simulator_exited"):
+                        print(f"  [{garment} seed={task['seed']}] {reason} during the trial; "
+                              "will replay this start", flush=True)
+                        sim_exited_early = True
+                        break
                     with session.changed:
                         # An ended episode has moved its last reading to final_checks.
                         checks = session.final_checks if done else session.checks
@@ -477,9 +475,6 @@ def run_task_batch(tasks: list[dict], *,
                         f"rc={rc} ({rec['elapsed_s']}s)",
                         flush=True,
                     )
-                    if str(reason).startswith("simulator_exited"):
-                        sim_exited_early = True
-                        break
             finally:
                 with session.changed:
                     session.finish("suite_batch_complete")
@@ -503,21 +498,49 @@ def run_task_batch(tasks: list[dict], *,
     return results, sim_exited_early
 
 
+def _run_with_recovery(tasks, *, batch_directory, max_restarts, **batch_options):
+    """Resume at the first unfinished task. Each start has its own restart limit."""
+    completed = []
+    run = 0
+    restarts = 0
+    while len(completed) < len(tasks):
+        remaining = tasks[len(completed):]
+        records, interrupted = run_task_batch(
+            remaining, out_dir=batch_directory(run), **batch_options,
+        )
+        completed.extend(records)
+        if len(completed) == len(tasks):
+            break
+        if records:
+            restarts = 0
+        next_task = tasks[len(completed)]
+        placement = f"{next_task['garment']} seed={next_task['seed']}"
+        if not interrupted:
+            raise RuntimeError(f"Simulator batch ended without an outcome for {placement}")
+        if restarts >= max_restarts:
+            raise RuntimeError(f"Simulator could not finish {placement} after {restarts} restarts")
+        restarts += 1
+        run += 1
+        print(f"Restarting simulator for {placement} ({restarts}/{max_restarts})", flush=True)
+    return completed
+
+
 def run_garment_group(garment: str, kind: str, tasks: list[dict], *,
                       module: str, budget: int, out_dir: Path,
                       actor_python: Path, workspace: Path,
                       actor_user: str | None = None,
                       port: int = 0,
                       module_timeout: int = 450,
-                      sim_launcher: list[str] | None = None) -> list[dict]:
-    """Run all episodes for one (garment, kind) group against one Isaac process."""
-    results, _ = run_task_batch(
-        tasks, module=module, budget=budget, out_dir=out_dir,
+                      sim_launcher: list[str] | None = None,
+                      max_restarts: int = 3, on_episode=None) -> list[dict]:
+    """Run a garment in its own simulator, recovering unfinished starts."""
+    return _run_with_recovery(
+        tasks, module=module, budget=budget, max_restarts=max_restarts,
+        batch_directory=lambda run: out_dir if run == 0 else out_dir / f"restart-{run:02d}",
         actor_python=actor_python, workspace=workspace,
         actor_user=actor_user, port=port, module_timeout=module_timeout,
-        sim_launcher=sim_launcher,
+        sim_launcher=sim_launcher, on_episode=on_episode,
     )
-    return results
 
 
 def main():
@@ -536,8 +559,10 @@ def main():
     parser.add_argument("--restart-per-garment", action="store_true",
                         help="launch a fresh Isaac process per garment instead of using env.switch_garment()")
     parser.add_argument("--max-restarts", type=int, default=3,
-                        help="max automatic Isaac restarts if simulator exits mid-suite")
+                        help="max automatic Isaac restarts for the same unfinished start")
     args = parser.parse_args()
+    if args.max_restarts < 0:
+        parser.error("--max-restarts must be nonnegative")
 
     suite_name, tasks = load_suite(args.suite)
     groups = group_tasks_by_garment(tasks)
@@ -545,69 +570,55 @@ def main():
     args.output.mkdir(parents=True, exist_ok=True)
     all_episodes: list[dict] = []
 
-    def checkpoint(_rec=None):
-        summary = summarize_suite(all_episodes, args.module, suite_name)
-        (args.output / "suite-summary.json").write_text(json.dumps(summary, indent=2))
-        (args.output / "dev-report.md").write_text(render_dev_report(summary))
-        (args.output / "dev-output.md").write_text(render_dev_output(summary))
+    progress_file = args.output / "suite-progress.json"
+    summary_file = args.output / "suite-summary.json"
+    if progress_file.exists() or summary_file.exists():
+        parser.error(f"{args.output} already contains evaluation results; use a fresh output directory")
+
+    def write_json(path, data):
+        temporary = path.with_suffix(".tmp")
+        temporary.write_text(json.dumps(data, indent=2))
+        temporary.replace(path)
+
+    def checkpoint(error=None):
+        progress = summarize_suite(all_episodes, args.module, suite_name)
+        progress.update(status="incomplete", scheduled=len(ordered_tasks))
+        if error is not None:
+            progress["error"] = str(error)
+        write_json(progress_file, progress)
+
+    def record(rec):
+        all_episodes.append(rec)
+        checkpoint()
 
     print(
         f"Running zero-shot suite '{suite_name}' ({len(ordered_tasks)} episodes across {len(groups)} garments, "
         f"mode={'restart-per-garment' if args.restart_per_garment else 'single-sim-switch'}) with {args.module}",
         flush=True,
     )
-    if args.restart_per_garment:
-        for g_idx, ((garment, kind), group_tasks) in enumerate(groups):
-            print(f"Group {g_idx + 1}/{len(groups)}: {garment} ({kind}), {len(group_tasks)} episodes", flush=True)
-            group_dir = args.output / f"{g_idx:02d}-{garment}"
-            group_results = run_garment_group(
-                garment, kind, group_tasks,
-                module=args.module, budget=args.budget, out_dir=group_dir,
-                actor_python=args.actor_python, workspace=args.workspace,
-                actor_user=args.actor_user, port=args.port,
-                module_timeout=args.module_timeout,
-            )
-            all_episodes.extend(group_results)
-            checkpoint()
-    else:
-        cursor = 0
-        restarts = 0
-        while cursor < len(ordered_tasks):
-            remaining = ordered_tasks[cursor:]
-            batch_dir = args.output / f"sim-run-{restarts:02d}"
-            print(
-                f"Sim run {restarts}: {len(remaining)} remaining episodes "
-                f"(starting with {remaining[0]['garment']} seed={remaining[0]['seed']})",
-                flush=True,
-            )
-            batch_results, exited_early = run_task_batch(
-                remaining,
-                module=args.module, budget=args.budget, out_dir=batch_dir,
-                actor_python=args.actor_python, workspace=args.workspace,
-                actor_user=args.actor_user, port=args.port,
-                module_timeout=args.module_timeout,
-                on_episode=lambda rec: (all_episodes.append(rec), checkpoint()),
-            )
-            cursor += len(batch_results)
-            if cursor >= len(ordered_tasks):
-                break
-            if exited_early and restarts < args.max_restarts:
-                restarts += 1
-                print(f"Simulator exited early at {cursor}/{len(ordered_tasks)}; restarting ({restarts}/{args.max_restarts})",
-                      flush=True)
-                continue
-            # Record remaining tasks as unrun if restarts exhausted.
-            for task in ordered_tasks[cursor:]:
-                all_episodes.append({
-                    "garment": task["garment"], "kind": task["kind"], "seed": task["seed"],
-                    "pose": task.get("pose"), "returncode": -1, "done": True,
-                    "reason": "simulator_exited", "error": "max_restarts exhausted",
-                    "steps": 0, "elapsed_s": 0.0, "stdout": "", "stderr": "",
-                })
-            break
-
     checkpoint()
+    options = dict(module=args.module, budget=args.budget, actor_python=args.actor_python,
+                   workspace=args.workspace, actor_user=args.actor_user, port=args.port,
+                   module_timeout=args.module_timeout, max_restarts=args.max_restarts,
+                   on_episode=record)
+    try:
+        if args.restart_per_garment:
+            for g_idx, ((garment, kind), group_tasks) in enumerate(groups):
+                print(f"Group {g_idx + 1}/{len(groups)}: {garment} ({kind}), {len(group_tasks)} episodes", flush=True)
+                run_garment_group(garment, kind, group_tasks, out_dir=args.output / f"{g_idx:02d}-{garment}",
+                                  **options)
+        else:
+            _run_with_recovery(ordered_tasks, batch_directory=lambda run: args.output / f"sim-run-{run:02d}",
+                               **options)
+    except RuntimeError as exc:
+        checkpoint(exc)
+        raise SystemExit(f"Suite incomplete ({len(all_episodes)}/{len(ordered_tasks)}): {exc}") from exc
+
     summary = summarize_suite(all_episodes, args.module, suite_name)
+    (args.output / "dev-report.md").write_text(render_dev_report(summary))
+    (args.output / "dev-output.md").write_text(render_dev_output(summary))
+    write_json(summary_file, summary)
+    progress_file.unlink()
     print(f"Suite '{suite_name}' complete: {summary['folded']}/{summary['total']} folded "
           f"({summary['rate'] * 100:.1f}%)", flush=True)
 
