@@ -5,6 +5,7 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import math
 import os
+import re
 import secrets
 import signal
 import tempfile
@@ -68,6 +69,7 @@ class Session:
         self.practice_seed_base = int(seed_base)
         self.practice_seed_step = 0
         self.next_practice_request = None
+        self.next_practice_start = None
         if practice_pool is not None:
             pool = {str(k): [str(g) for g in v] for k, v in practice_pool.items() if v}
             if not pool:
@@ -157,6 +159,9 @@ class Session:
         self.trail = []  # sparse overhead frames of the current or last episode
         self.history = []  # one public row per finished episode, for /actor/history
         self.episode_digest = None  # work/ control-code digest last submitted this episode
+        self.trial_id = None
+        self.trial_checkout = None
+        self.trial_deadline = 0.0
         self.next_same_start = False
         self.steps = 0
         self.episode_ended = None  # why this episode stopped; None while it runs
@@ -217,6 +222,13 @@ class Session:
             if candidate not in self.starts_folded:
                 return candidate
         return (self.start_index + 1) % n
+
+    def _reset_observation(self, practice_start):
+        if practice_start is not None and practice_start != self.start_index:
+            raise ValueError("a different start was already being loaded; retry the requested practice_start")
+        if self.frame is None:
+            return self.status()
+        return {**self.frame, "stall_seconds_left": self.timeout}
 
     def record(self, **event):
         self.log.write(json.dumps(dict(elapsed_s=monotonic()-self.start, **event)) + "\n")
@@ -351,15 +363,53 @@ class Session:
         path = Path(self.review_dir.name, f"{step}.json.z")
         return json.loads(zlib.decompress(path.read_bytes()))
 
-    def handle(self, path, data):
+    def handle(self, path, data, *, trial_id=None):
         with self.changed:
+            # A killed shell cannot release its trial. Allow a new caller to take
+            # over after the policy timeout, while a surviving runner can still
+            # collect its final observation from an in-flight target chunk.
+            expired = self.trial_id is not None and monotonic() >= self.trial_deadline
+            if expired and trial_id is None and path in ("/actor/start_trial", "/actor/reset", "/actor/submit"):
+                self.trial_id = self.trial_checkout = None
+            if path == "/actor/end_trial":
+                if trial_id is None:
+                    raise ValueError("a trial URL is required")
+                if trial_id == self.trial_id:
+                    self.trial_id = self.trial_checkout = None
+                return {}
+            if trial_id is not None and trial_id != self.trial_id:
+                raise ValueError("this practice trial has ended")
+            if path == "/actor/start_trial":
+                if self.practice_pool is None or not self.actor_reset_allowed:
+                    raise ValueError("trial ownership is available only in Train practice")
+                if self.trial_id is not None:
+                    raise ValueError("a practice trial is already running")
+                if not self.frame or data.get("frame") != self.frame["frame"] or self.steps:
+                    raise ValueError("start a trial on the current paused starting frame")
+                name = data.get("checkout")
+                if name is not None:
+                    if not isinstance(name, str) or not re.fullmatch(r"policy-[A-Za-z0-9_-]+", name):
+                        raise ValueError("invalid practice checkout name")
+                    if self.snapshot_store is None or self.work_dir is None:
+                        raise ValueError("comparison checkouts require work verification")
+                timeout = data["timeout"]
+                if type(timeout) not in (int, float) or not math.isfinite(timeout) or timeout < 0:
+                    raise ValueError("trial timeout must be finite and nonnegative")
+                self.trial_id = secrets.token_urlsafe(24)
+                self.trial_checkout = name
+                self.trial_deadline = monotonic() + timeout + 5  # allow child startup and timeout cleanup
+                return {"id": self.trial_id}
             if path == "/actor/observe":
                 if not self.changed.wait_for(lambda: self.frame or self.episode_ended, self.timeout):
                     raise TimeoutError("no simulator observation arrived")
                 if self.frame is None:
-                    return self.status()
-                waited = monotonic() - self.frame_at
-                return {**self.frame, "stall_seconds_left": round(self.timeout - waited, 1)}
+                    obs = self.status()
+                else:
+                    waited = monotonic() - self.frame_at
+                    obs = {**self.frame, "stall_seconds_left": round(self.timeout - waited, 1)}
+                if self.trial_id is not None and monotonic() < self.trial_deadline:
+                    obs["trial_active"] = True
+                return obs
             if path == "/actor/review":
                 return self._review(data)
             if path == "/actor/history":
@@ -390,8 +440,19 @@ class Session:
                                          for cat, by_garment in self.demos.items()}
                 return spec
             if path == "/actor/reset":
+                if self.trial_id is not None:
+                    raise ValueError("a practice trial is already running")
                 if not self.actor_reset_allowed:
                     raise ValueError("resets are disabled during this evaluation episode")
+                practice_start = data.get("practice_start")
+                if practice_start is not None:
+                    if self.practice_pool is None:
+                        raise ValueError("practice_start is available only in Train practice")
+                    if type(practice_start) is not int or not 0 <= practice_start < len(self.tasks):
+                        raise ValueError("practice_start must be an existing start_index from this session")
+                    if data.get("same_start") or any(
+                            data.get(k) is not None for k in ("category", "garment_index", "demo", "pose")):
+                        raise ValueError("practice_start selects both garment and position; use it on its own")
                 if self.ended:
                     raise ValueError("no episodes left in this session")
                 # If a reset or simulator restart is already in flight and has not
@@ -402,19 +463,23 @@ class Session:
                             lambda: self.ended or (self.episode == wanted and (self.frame or self.episode_ended)),
                             self.reset_timeout):
                         raise TimeoutError("the simulator did not start the next episode")
-                    if self.frame is None:
-                        return self.status()
-                    return {**self.frame, "stall_seconds_left": self.timeout}
+                    return self._reset_observation(practice_start)
                 if self.started and self.episode_ended is None and self.steps == 0 and self.frame is None:
                     if not self.changed.wait_for(
                             lambda: self.ended or self.frame or self.episode_ended,
                             self.reset_timeout):
                         raise TimeoutError("the simulator did not start the current episode")
-                    if self.frame is None:
-                        return self.status()
-                    return {**self.frame, "stall_seconds_left": self.timeout}
+                    return self._reset_observation(practice_start)
                 if self.episode + 1 >= self.episodes:
                     raise ValueError("no episodes left in this session")
+                replay = None
+                if practice_start is not None:
+                    attempts = sum(row["start_index"] == practice_start for row in self.history)
+                    if self.episode_ended is None and self.start_index == practice_start:
+                        attempts += 1  # this reset also finishes the current attempt
+                    if attempts >= self.max_attempts_per_start:
+                        raise ValueError(f"attempt limit ({self.max_attempts_per_start}) reached for start {practice_start}")
+                    replay = (practice_start, attempts)
                 same_start = bool(data.get("same_start", False))
                 category = data.get("category")
                 garment_index = data.get("garment_index")
@@ -467,6 +532,7 @@ class Session:
                         )
                 self.next_pose = pose
                 self.next_same_start = same_start
+                self.next_practice_start = replay
                 wanted = self.episode + 1
                 self.finish_episode("reset")
                 self.next_wanted = True
@@ -475,9 +541,7 @@ class Session:
                         lambda: self.ended or (self.episode == wanted and (self.frame or self.episode_ended)),
                         self.reset_timeout):
                     raise TimeoutError("the simulator did not start the next episode")
-                if self.frame is None:
-                    return self.status()
-                return {**self.frame, "stall_seconds_left": self.timeout}
+                return self._reset_observation(practice_start)
             if path == "/actor/submit":
                 if self.frame is None or data.get("frame") != self.frame["frame"]:
                     raise ValueError("frame expired or already consumed")
@@ -489,21 +553,33 @@ class Session:
                         type(x) in (int, float) and math.isfinite(x) for x in row
                     ):
                         raise ValueError("each target must contain 12 finite joint angles")
-                self.record(event="submit", frame=self.frame["frame"], targets=rows)
+                if self.trial_id is not None and trial_id is None:
+                    raise ValueError("submit using the active practice trial URL")
+                if "practice_checkout" in data:
+                    raise ValueError("select the checkout when starting a revision trial")
+                checkout_name = self.trial_checkout
                 if self.snapshot_store is not None and self.work_dir is not None:
                     try:
                         digest = self.snapshot_store.record(
-                            self.work_dir,
+                            self.work_dir.parent if checkout_name else self.work_dir,
                             episode=self.episode,
                             step=self.steps,
                             read_as_user=self.work_user,
+                            allow_empty=checkout_name is None,
+                            subdirs=("scratch", checkout_name, "work") if checkout_name else (),
                         )
+                    except Exception as exc:
+                        self.record(event="work_snapshot_error", error=repr(exc))
+                        if checkout_name:
+                            raise ValueError("could not verify practice checkout control files") from exc
+                    else:
+                        if checkout_name and not digest:
+                            raise ValueError("no control files found in practice checkout")
                         if digest:
                             self.episode_digest = digest
                             self.record(event="work_verified", episode=self.episode,
                                         step=self.steps, digest=digest)
-                    except Exception as exc:
-                        self.record(event="work_snapshot_error", error=repr(exc))
+                self.record(event="submit", frame=self.frame["frame"], targets=rows)
                 self.pending.extend(rows)
                 self.frame = None
                 self.changed.notify_all()
@@ -602,7 +678,10 @@ class Session:
                     self.next_wanted = False
                     self.task["ep_idx"] = self.episode
                     if self.practice_pool is not None:
-                        if self.next_same_start:
+                        if self.next_practice_start is not None:
+                            self.start_index, self.start_attempt = self.next_practice_start
+                            self.next_practice_start = None
+                        elif self.next_same_start:
                             self.start_attempt += 1
                         else:
                             req_cat, req_idx, req_demo = (self.next_practice_request
@@ -748,17 +827,22 @@ def server_for(session, port):
 
     class Handler(BaseHTTPRequestHandler):
         def do_POST(self):
-            if self.path in ("/actor/observe", "/actor/submit", "/actor/spec", "/actor/reset", "/actor/history",
-                             "/actor/demo", "/actor/trail", "/actor/review"):
-                route = self.path
-            elif self.path.startswith(simulator_prefix + "/"):
-                route = self.path[len(simulator_prefix):]
+            path = self.path
+            trial_id = None
+            if path.startswith("/trial/"):
+                trial_id, _, route = path[len("/trial/"):].partition("/")
+                path = "/" + route
+            if path in ("/actor/observe", "/actor/submit", "/actor/spec", "/actor/reset", "/actor/history",
+                        "/actor/demo", "/actor/trail", "/actor/review", "/actor/start_trial", "/actor/end_trial"):
+                route = path
+            elif trial_id is None and path.startswith(simulator_prefix + "/"):
+                route = path[len(simulator_prefix):]
             else:
                 self.send_error(403)
                 return
             try:
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
-                result = session.handle(route, body)
+                result = session.handle(route, body, trial_id=trial_id)
                 status = 200
             except (KeyError, ValueError, TypeError, TimeoutError) as exc:
                 status, result = 400, {"error": str(exc)}

@@ -1,23 +1,34 @@
 # fold-by-code
 
-Can a terminal coding agent write and evolve a reusable Python control library that folds deformable garments in simulation—without training a neural policy?
+Can a coding agent write a Python program that folds clothes it has never seen? During practice, the agent experiments with two SO-101 robot arms and three cameras in the [LeHome Challenge](https://github.com/lehome-official/lehome-challenge) simulator. At evaluation time, its program runs on its own.
 
-`fold-by-code` connects a coding agent ([rho-agent](https://github.com/smith-nathanh/rho-agent)) to the [LeHome Challenge](https://github.com/lehome-official/lehome-challenge) simulator (NVIDIA Isaac Sim 5.1, two 6-DOF SO-101 arms, an overhead RGB+depth camera, and two wrist RGB cameras). Instead of predicting low-level actions directly from a neural network, the agent inspects camera frames, writes geometry- and depth-driven Python code in a persistent `work/` library, and refines it across practice sessions until the resulting code can fold garments autonomously with no LLM in the loop.
+## How the agent controls the robot
 
-For full experiment write-ups and results, see [experiments/](experiments/README.md).
+![The agent writes Python to send up to 300 steps at once. Each step sets five joint angles and a gripper opening for each arm. The arms fold a sleeve. The agent checks an overhead snapshot to see how the fold turned out, then adjusts the code and tries again.](media/robot-control-loop.png)
+
+During a fold, the program can use the overhead camera and depth image to find a sleeve, plan where to grip it, and send the arms a path to follow. After the move, it can look again to see where the sleeve landed and choose the next move.
+
+During practice, the agent can run two versions of its code on the same shirt in the same starting position and see what changed. It can repeat the comparison with the shirt in several positions, then try the revised code on fresh starts. Between rounds, the agent gets fold success rates on held-out garments to help it decide what to try next.
+
+<details>
+<summary>Python controls and practice tools</summary>
+
+- `r.observe()` reads the overhead and wrist cameras, overhead depth, and the measured joint angles for both arms.
+- `r.locate()` turns an overhead pixel into a point in 3D. `r.cartesian_path()` uses inverse kinematics to plan a path for the grippers.
+- `r.submit()` sends up to 300 steps to Isaac Sim and returns the next observation or the result of the fold. At each step, each arm receives five target joint angles and a target gripper opening.
+- `r.compare()` runs two committed versions of the folding program on matched practice starts and the revised version on fresh starts.
+
+The agent builds its program in `work/`. The evaluator runs it with `python -m work.fold`. See the [task brief and Python API](TASK.md) for the full interface.
+
+</details>
+
+## Folds from the simulator
 
 | Long-sleeve top (held-out Dev, zero-shot, 329 steps) | Long trousers (479 steps) |
 |---|---|
 | ![Autonomous 329-step long-sleeve top fold](media/top-long-fold-329steps.gif) | ![Autonomous 479-step long trousers fold](media/pant-long-fold-479steps.gif) |
 
-## How the agent controls the robot
-
-The simulator pauses whenever the agent holds an observation—thinking, viewing images, and writing code cost zero simulation steps. From the terminal, the agent imports `foldkit.Robot` (talking over localhost HTTP to the evaluator's bridge) and runs a standard observe → plan → submit loop:
-
-1. **Observe (`r.observe()`):** Reads the three camera frames (overhead RGB + 480×640 depth, left/right wrist RGB), 12 measured joint angles (6 per arm: shoulder pan, shoulder lift, elbow flex, wrist flex, wrist roll, gripper), joint torques, modelled gripper poses, and remaining step/episode budgets.
-2. **Perceive & plan in Python:** Uses `foldkit` helpers to project overhead pixels/depth into 3D world coordinates (`r.locate`, `r.cloud`, `r.table_height`), convert to arm base frames (`r.to_base`), solve analytical 5-DOF SO-101 inverse kinematics (`r.ik_to`, `r.fk`), and generate smooth multi-step trajectories (`r.cartesian_path`, `r.joint_path`).
-3. **Submit action chunks (`r.submit(frame, rows)`):** Sends a list of up to 300 successive 12-angle absolute joint targets (in radians, left arm then right). The bridge steps Isaac Sim one target at a time, stops early as soon as LeHome's landmark fold checker detects `success` (or if physics diverges), and returns the resulting observation.
-4. **Build a reusable library (`work/`):** Rather than hardcoding joint trajectories for one start, the agent builds general perception, classification, grasping, and folding modules under `work/` with a standalone entrypoint (`python -m work.fold`), plus lightweight observation fixtures and offline regression tests. After practice, `python -m work.fold` is evaluated zero-shot (**$0 LLM**) on held-out garments and poses.
+For full experiment write-ups and results, see [experiments/](experiments/README.md).
 
 ## What the agent sees (isolated workspace)
 
@@ -62,7 +73,7 @@ fold-by-code/
 ├── sky/             # SkyPilot GCP L4 job specs
 ├── tests/           # CPU unit tests (34 tests, no Isaac required)
 ├── notes/           # engineering notes
-└── media/           # GIFs of autonomous multi-step folds by evolved work.fold
+└── media/           # robot control diagram and GIFs of autonomous folds
 ```
 
 ## Quick start
@@ -77,9 +88,9 @@ This exercises the HTTP bridge, in-place multi-garment practice pool & category 
 
 ### 2. Run a cloud practice session or zero-shot evaluation (SkyPilot + GCP L4)
 
-`scripts/submit-practice.py` stages committed code (`git archive HEAD`), installs [rho-agent](https://github.com/smith-nathanh/rho-agent) on the VM from its pinned GitHub commit (`4640915`), and syncs results back locally into `results/` (gitignored).
+`scripts/submit-practice.py` stages committed code (`git archive HEAD`) and syncs results back to `results/`. Practice defaults to [rho-agent](https://github.com/smith-nathanh/rho-agent). Choose Claude Code (`--harness claude-code`), Codex (`--harness codex`), or Gemini CLI (`--harness gemini-cli`), or supply your own command with `--harness custom --harness-cmd '…'`.
 
-Supply your API key (`ANTHROPIC_API_KEY` for `claude-*` or `OPENAI_API_KEY` for `gpt-*`) via environment variable, a local `.env`, or `--env-file`:
+For practice, supply the model provider’s key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `GEMINI_API_KEY`) through the environment, a local `.env`, or `--env-file`.
 
 ```bash
 # Multi-garment clean-slate practice session (agent switches freely across splits/train.json)

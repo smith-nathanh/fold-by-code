@@ -13,15 +13,13 @@ import argparse
 import json
 import os
 from pathlib import Path
-import shutil
 import subprocess
 import sys
 
+from .logs import copy_scratch_logs
+
 EPISODE_COLUMNS = ("episode", "category", "garment_index", "start_index", "start_attempt",
                    "steps", "reason", "code", "checks_passed", "demo")
-LOG_SUFFIXES = (".log", ".txt")
-MAX_LOG_BYTES = 256 * 1024
-MAX_LOGS_TOTAL_BYTES = 2 * 1024 * 1024
 DEAD_BRIDGE = "http://127.0.0.1:9"  # discard port: checks must not reach the simulator
 
 
@@ -38,32 +36,6 @@ def write_episode_log(rows: list[dict], dest: Path) -> None:
         lines.append("\t".join(cells))
     dest.parent.mkdir(parents=True, exist_ok=True)
     dest.write_text("\n".join(lines) + "\n")
-
-
-def copy_scratch_logs(scratch: Path, dest: Path) -> list[str]:
-    """Copy small text logs out of scratch/, keeping their relative paths."""
-    copied, total = [], 0
-    if not scratch.is_dir():
-        return copied
-    for dirpath, dirnames, filenames in os.walk(scratch, followlinks=False):
-        dirnames[:] = sorted(d for d in dirnames if not (Path(dirpath) / d).is_symlink())
-        for name in sorted(filenames):
-            src = Path(dirpath) / name
-            if src.suffix not in LOG_SUFFIXES or src.is_symlink() or not src.is_file():
-                continue
-            size = src.stat().st_size
-            if size == 0 or size > MAX_LOG_BYTES or total + size > MAX_LOGS_TOTAL_BYTES:
-                continue
-            rel = src.relative_to(scratch)
-            target = dest / rel
-            try:
-                target.parent.mkdir(parents=True, exist_ok=True)
-                shutil.copyfile(src, target)
-            except OSError:
-                continue  # an unreadable log must not stop the hand-over
-            total += size
-            copied.append(rel.as_posix())
-    return copied
 
 
 def _run(cmd: list[str], cwd: Path, timeout: float, wrap=None) -> dict:

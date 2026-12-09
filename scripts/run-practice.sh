@@ -161,7 +161,7 @@ done
 uv run --locked python -m foldkit.sim_supervisor \
   --sim-url-file "$out/episode.jsonl.sim-url" \
   --log "$out/sim.log" \
-  --reset-stall-s 120 \
+  --reset-stall-s 40 \
   --boot-stall-s 300 \
   --max-restarts 3 &
 sim=$!

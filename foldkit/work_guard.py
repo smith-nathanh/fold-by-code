@@ -22,26 +22,40 @@ import sys
 SKIP_DIRS = {".git", "__pycache__", "tests", "fixtures", ".pytest_cache"}
 
 _READ_AS_USER_SCRIPT = """
-import base64, json, os, sys
+import base64, json, os, stat, sys
 from pathlib import Path
 
 SKIP = {".git", "__pycache__", "tests", "fixtures", ".pytest_cache"}
 root = Path(sys.argv[1])
 out = {}
-if root.is_dir():
-    for dirpath, dirnames, filenames in os.walk(root, followlinks=False):
-        dirnames[:] = sorted(
-            d for d in dirnames
-            if d not in SKIP and not (Path(dirpath) / d).is_symlink()
-        )
+def raise_read_error(error):
+    raise error
+
+if len(sys.argv) > 2 or root.is_dir():
+    dir_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW
+    fd = os.open(root, dir_flags)
+    # Check and descend in the reader process. The evaluator may not have
+    # access to the actor's 0700 checkout, and path checks before opening
+    # would let a directory be replaced by a symlink between the two.
+    for part in sys.argv[2:]:
+        if part in ("", ".", "..") or "/" in part:
+            raise ValueError("invalid checkout directory component")
+        child = os.open(part, dir_flags, dir_fd=fd)
+        os.close(fd)
+        fd = child
+    for dirpath, dirnames, filenames, parent in os.fwalk(
+            ".", dir_fd=fd, follow_symlinks=False, onerror=raise_read_error):
+        dirnames[:] = sorted(d for d in dirnames if d not in SKIP)
         for name in sorted(filenames):
             if not name.endswith(".py") or name.startswith("test_") or name.endswith("_test.py"):
                 continue
-            p = Path(dirpath) / name
-            if p.is_symlink() or not p.is_file():
+            if not stat.S_ISREG(os.stat(name, dir_fd=parent, follow_symlinks=False).st_mode):
                 continue
-            rel = p.relative_to(root).as_posix()
-            out[rel] = base64.b64encode(p.read_bytes()).decode("ascii")
+            file_fd = os.open(name, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW, dir_fd=parent)
+            with os.fdopen(file_fd, "rb") as stream:
+                if stat.S_ISREG(os.fstat(file_fd).st_mode):
+                    out[(Path(dirpath) / name).as_posix()] = base64.b64encode(stream.read()).decode("ascii")
+    os.close(fd)
 json.dump(out, sys.stdout)
 """
 
@@ -66,18 +80,17 @@ def _has_symlink_component(root: Path, rel: Path) -> bool:
     return False
 
 
-def control_files(work_dir: Path, read_as_user: str | None = None) -> dict[str, bytes]:
+def control_files(work_dir: Path, read_as_user: str | None = None, *,
+                  subdirs: tuple[str, ...] = ()) -> dict[str, bytes]:
     """Read all non-symlink, non-test control .py files under work_dir."""
     work_dir = Path(work_dir)
-    if read_as_user:
+    if read_as_user or subdirs:
         # sys.executable may live inside a 0700 home venv unreadable to read_as_user;
         # prefer world-executable system python3 since _READ_AS_USER_SCRIPT is stdlib-only.
         py = "/usr/bin/python3" if Path("/usr/bin/python3").exists() else sys.executable
+        prefix = ["sudo", "-n", "-u", read_as_user] if read_as_user else []
         proc = subprocess.run(
-            [
-                "sudo", "-n", "-u", read_as_user,
-                py, "-c", _READ_AS_USER_SCRIPT, str(work_dir),
-            ],
+            [*prefix, py, "-c", _READ_AS_USER_SCRIPT, str(work_dir.absolute()), *subdirs],
             cwd="/",
             capture_output=True,
             text=True,
@@ -150,8 +163,9 @@ class SnapshotStore:
         step: int,
         read_as_user: str | None = None,
         allow_empty: bool = True,
+        subdirs: tuple[str, ...] = (),
     ) -> str | None:
-        files = control_files(work_dir, read_as_user=read_as_user)
+        files = control_files(work_dir, read_as_user=read_as_user, subdirs=subdirs)
         if not files and not allow_empty:
             return None
         digest = control_digest(files)

@@ -8,7 +8,7 @@
 
 | | |
 |---|---|
-| Status | Three rounds complete: `22/32` on Dev, `pant_long` `6/8`, **\$19.79** total. Both targets met in round 3. |
+| Status | Four rounds complete. Best: round 3, `22/32` on Dev with `pant_long` `6/8` (both targets met). Round 4 fell to `18/32`. **\$23.90** total. |
 | Code | `9d19c89` |
 | Researcher | `claude-fable-5-2` (medium reasoning), `rho-agent` |
 | Verifier | Zero-shot `python -m work.fold` on `splits/dev.json` (32 trials, 8 per category, 600-step cap, no model cost) |
@@ -65,13 +65,14 @@ Later rounds: the same command with `--max-rounds` raised by one.
 
 ## Results
 
-Run directory: `results/e010-fable-scratch/` (Jobs 49–54, 2026-12-06 and 12-07 UTC).
+Run directory: `results/e010-fable-scratch/` (Jobs 49–56, 2026-12-06 and 12-07 UTC).
 
 | Round | Jobs (Practice / Dev) | `work/` commit | Dev overall | `pant_short` | `pant_long` | `top_short` | `top_long` | Unstable | Spend |
 |---:|---|---|---:|---:|---:|---:|---:|---:|---:|
 | 1 | Job 49 / Job 50 | `7ee716f` | `15/32` | `8/8` | `0/8` | `1/8` | `6/8` | 0 | \$7.32 |
 | 2 | Job 51 / Job 52 | `49b2133` | `20/32` | `8/8` | `3/8` | `2/8` | `7/8` | 0 | \$8.54 |
 | 3 | Job 53 / Job 54 | `9ab22df` | `22/32` | `8/8` | `6/8` | `2/8` | `6/8` | 0 | \$3.93 |
+| 4 | Job 55 / Job 56 | `3552c97` | `18/32` | `8/8` | `2/8` | `1/8` | `7/8` | 5 | \$4.12 |
 
 ### Round 1
 
@@ -121,8 +122,21 @@ Against the targets: `pant_long` `6/8` (target `4/8`) and `22/32` (target `22/32
 
 The Dev report showed only the last two lines each failed trial printed. From round 4 he receives `DEV_OUTPUT.md`: the complete output of `python -m work.fold` for every Dev trial, folded or not, with failed trials numbered as in the report. The suite now keeps up to 20,000 characters per trial (was the last 2,000). On the round 3 short tops this output shows the body fold ending 0.22–0.28 deep on the failures against 0.18–0.20 on the folds, and his body-fold repair check finding nothing to redo on every failed trial.
 
+### Round 4
+
+First round with `DEV_OUTPUT.md`. He searched it in his first two minutes, returned to it twice, and cited values from it for one change. He used 22 of 48 episodes in 57 of 142 minutes and spent \$4.12 of \$15. Two episodes were zero-step resets. The other 20 were attempts on short tops (15 attempts, 11 folds), long tops (2), long trousers (2), and shorts (1).
+
+- **He changed the grasp in the shared pick-and-place routine.** He concluded that a gripper sliding under cloth near its own base stops 3–5 cm short of the grasp point, reproduced it on a practice garment, and made the routine measure the shortfall and push further before closing. It applies to every category. Episodes 17–21 ran the final control code (`423fe94b0e`). It folded two short tops, one long top, one pair of long trousers and one pair of shorts.
+- **Dev fell from `22/32` to `18/32`.** `top_short` `1/8`, `pant_long` `2/8`, `top_long` `7/8`, `pant_short` `8/8`.
+- **Five short-top trials ended `simulator_unstable` at steps 230–237,** each during the body-fold grasp with the new push active (his output ends "short of G by ...: pushing on"). The bridge ends a trial this way when a joint reading is non-finite or out of range. Rounds 1–3 had none, and none occurred in practice. In the video (Dev episode 16) both sleeves fold in and the trial stops as the arms close on the hem.
+- **Trousers lost the far knee.** Condition 3 (`p1–p3`) was missed in 5 of 6 failures at 0.82–0.86; it was missed once in round 3. Dev episode 10 ends as a neat square that fails on that reading alone. The push runs on every trouser grasp.
+- On the same five short-top starts in round 3, four trials had exhausted their step budgets and one had folded. The new instability therefore cost one previously successful short-top fold. Four previously successful long-trouser starts also failed in round 4. This round changed both the policy and the Dev feedback, so it cannot isolate the effect of either.
+
+The library carried forward is the round 4 one; rounds are not reverted. His next report shows `22/32` and `18/32` with the commit each belongs to.
+
 ### Not resolved
 
 - Short tops fold on the practice garments and not on the Dev ones.
 - He stops early believing his budget is spent.
+- Whether the full Dev output improves subsequent policies.
 - Which of the round 2 changes (Dev readings, removing the fold table, attempt review) mattered.

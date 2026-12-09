@@ -1,7 +1,9 @@
 import io
 import json
 import os
+from contextlib import chdir
 from pathlib import Path
+import subprocess
 import sys
 from tempfile import TemporaryDirectory
 from threading import Thread
@@ -369,6 +371,52 @@ class BridgeTest(unittest.TestCase):
             ("Pant_Long_Seen_1", "pant_long", 102, True),
             ("Top_Long_Seen_0", "top_long", 103, True),
         ])
+
+    def test_practice_start_replays_completed_positions_without_advancing_draws(self):
+        session = Session("shorts", "pant_short", 0, 5, io.StringIO(), timeout=3, episodes=5,
+                          practice_pool={"pant_short": ["shorts"]}, max_attempts_per_start=2)
+        seen = []
+
+        def simulate():
+            while True:
+                task = session.handle("/next_task", {})
+                if task.get("shutdown"):
+                    return
+                seen.append((task["garment_name"], task["seed"], task["reseed_garment_rng"]))
+                if not session.handle("/infer", observation()).get("stop"):
+                    session.handle("/update_check_status", {"check_status": [True]})
+
+        worker = Thread(target=simulate)
+        worker.start()
+        try:
+            obs = session.handle("/actor/observe", {})
+            for invalid in ({"practice_start": 1}, {"practice_start": False},
+                            {"practice_start": 0, "garment_index": 0},
+                            {"practice_start": 0, "same_start": True}):
+                with self.assertRaises(ValueError):
+                    session.handle("/actor/reset", invalid)
+            session.handle("/actor/submit", {"frame": obs["frame"], "targets": [[0]*12]})
+            self.assertEqual(session.handle("/actor/observe", {})["reason"], "success")
+            with self.assertRaisesRegex(ValueError, "already folded"):
+                session.handle("/actor/reset", {"same_start": True})
+            for request, expected in [({}, (1, 0)), ({"practice_start": 0}, (0, 1)),
+                                      ({"practice_start": 1}, (1, 1)), ({}, (2, 0))]:
+                frame = session.handle("/actor/reset", request)
+                self.assertEqual((frame["start_index"], frame["start_attempt"]), expected)
+                self.assertEqual(frame["starts_folded"], 1)
+                if expected == (1, 1):
+                    with self.assertRaisesRegex(ValueError, "attempt limit"):
+                        session.handle("/actor/reset", {"practice_start": 0})
+            self.assertEqual(frame["starts_total"], 3)
+            self.assertEqual(frame["episodes_left"], 0)
+        finally:
+            with session.changed:
+                session.finish("test_done")
+            worker.join(4)
+        self.assertEqual(seen, [("shorts", seed, True) for seed in (100, 101, 100, 101, 102)])
+        blind = Session("shorts", "pant_short", 0, 5, io.StringIO(), episodes=2)
+        with self.assertRaisesRegex(ValueError, "only in Train"):
+            blind.handle("/actor/reset", {"practice_start": 0})
 
     def test_sim_crash_mid_reset_surfaces_simulator_exited_not_reset(self):
         session = Session("Pant_Short_Seen_0", "pant_short", 0, 5, io.StringIO(), timeout=3,
@@ -1013,6 +1061,8 @@ class DemosAndTrialTest(unittest.TestCase):
                         os.environ["PYTHONPATH"] = old
                 self.assertEqual((first["reason"], first["steps"], first["returncode"], first["episode"]),
                                  ("budget", 4, 0, 0))
+                self.assertEqual(first["episodes_left"], 2)
+                self.assertEqual(second["episodes_left"], 1)
                 self.assertIn("finished budget", first["stdout"])
                 self.assertEqual(first["fold_checks"]["scored_step"], 0)
                 self.assertTrue(sheet.read_bytes().startswith(b"\x89PNG"))
@@ -1020,3 +1070,137 @@ class DemosAndTrialTest(unittest.TestCase):
                                  (1, "top_long", "budget"))
                 self.assertEqual([row["reason"] for row in robot.history()], ["budget", "budget"])
         self.serve(body)
+
+    def test_compare_runs_pinned_commits_on_matched_then_fresh_train_starts(self):
+        with TemporaryDirectory() as tmp:
+            workspace = Path(tmp, "actor")
+            prepare = Path(__file__).resolve().parents[1] / "scripts/prepare-actor.sh"
+            subprocess.run(["bash", str(prepare), str(workspace)], check=True)
+            work = workspace / "work"
+            policy = ("from foldkit import Robot\nr = Robot()\nobs = r.observe()\n"
+                      "r.submit(obs['frame'], [obs['joints']])\n")
+            commits = []
+            for label in ("old", "new"):
+                (work / "fold.py").write_text(policy + f"print('{label}')\n")
+                subprocess.run(["git", "add", "fold.py"], cwd=work, check=True)
+                subprocess.run(["git", "commit", "-qm", label], cwd=work, check=True)
+                commits.append(subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip())
+            (work / "fold.py").write_text("raise AssertionError('ran the live draft')")
+
+            def compare(robot, tasks):
+                robot.observe()  # wait for the initial placement before requesting a fresh one
+                obs = robot.reset(category="pant_long", garment_index=0)
+                self.assertEqual(obs["episode"], 1)
+                args = dict(category="pant_long", garment_index=0, pairs=2, fresh=1)
+                with self.assertRaisesRegex(ValueError, "available"):
+                    list(robot.compare(*commits, **{**args, "pairs": 3}))
+                rows = list(robot.compare("HEAD~1", "HEAD", **args))
+                self.assertEqual([r["role"] for r in rows], ["baseline", "candidate"] * 2 + ["fresh"])
+                self.assertEqual([r["start_index"] for r in rows], [1, 1, 2, 2, 3])
+                self.assertEqual([r["revision"] for r in rows], commits * 2 + [commits[1]])
+                self.assertEqual([r["stdout"].strip() for r in rows], ["old", "new"] * 2 + ["new"])
+                self.assertTrue(all(r["returncode"] == 0 and r["steps"] == 1 for r in rows))
+                self.assertEqual([r["episodes_left"] for r in rows], [4, 3, 2, 1, 0])
+                self.assertEqual([t["seed"] for t in tasks], [100, 101, 101, 102, 102, 103])
+                digests = [r["code"] for r in robot.history()]
+                self.assertIsNone(digests.pop(0))
+                self.assertIsNotNone(digests[0])
+                self.assertNotEqual(digests[0], digests[1])
+                self.assertEqual(digests, digests[:2] * 2 + [digests[1]])
+
+            with chdir(workspace):
+                self.serve(compare, budget=1, episodes=6, work_dir=work,
+                           verified_snapshots=Path(tmp, "verified"))
+
+    def test_early_return_releases_trial_and_preserves_remaining_steps(self):
+        from foldkit.work_guard import SnapshotStore, control_digest
+        with TemporaryDirectory() as tmp:
+            workspace = Path(tmp, "actor")
+            prepare = Path(__file__).resolve().parents[1] / "scripts/prepare-actor.sh"
+            subprocess.run(["bash", str(prepare), str(workspace)], check=True)
+            work = workspace / "work"
+            source = "from foldkit import Robot\nr = Robot()\no = r.observe()\nr.submit(o['frame'], [o['joints']])\n"
+            (work / "fold.py").write_text(source)
+            subprocess.run(["git", "add", "fold.py"], cwd=work, check=True)
+            subprocess.run(["git", "commit", "-qm", "partial fold"], cwd=work, check=True)
+            draft = "print('live policy')\n"
+            (work / "fold.py").write_text(draft)
+            verified = Path(tmp, "verified")
+
+            def body(robot, tasks):
+                # Run an independent client while the first policy owns the frame.
+                with robot._trial_connection(robot.observe()["frame"], None, 30) as running:
+                    with self.assertRaisesRegex(RuntimeError, "already running"):
+                        robot.trial(revision="HEAD", category="top_long")
+                    with self.assertRaisesRegex(RuntimeError, "already running"):
+                        robot.reset()
+                    self.assertEqual(running.observe()["episode"], 0)
+
+                row = robot.trial(revision="HEAD")
+                self.assertEqual((row["reason"], row["returncode"], row["steps"]), ("not_finished", 0, 1))
+                self.assertEqual(list((workspace / "scratch").glob("policy-*")), [])
+                with self.assertRaisesRegex(RuntimeError, "has ended"):
+                    running.observe()
+                obs = robot.observe()
+                self.assertNotIn("trial_active", obs)
+                self.assertEqual(robot.submit(obs["frame"], [obs["joints"]])["reason"], "budget")
+                self.assertEqual(len(tasks), 1)
+
+            with chdir(workspace):
+                self.serve(body, budget=2, episodes=1, work_dir=work, verified_snapshots=verified)
+            self.assertEqual([r["digest"] for r in SnapshotStore(verified).load_records()],
+                             [control_digest({"fold.py": code.encode()}) for code in (source, draft)])
+
+    def test_revision_trial_direct_http_submit_records_checkout_not_live_draft(self):
+        from foldkit.work_guard import SnapshotStore, control_digest
+        with TemporaryDirectory() as tmp:
+            workspace = Path(tmp, "actor")
+            prepare = Path(__file__).resolve().parents[1] / "scripts/prepare-actor.sh"
+            subprocess.run(["bash", str(prepare), str(workspace)], check=True)
+            (workspace / "session.json").write_text(json.dumps({"deadline_unix": time.time() + 1200.0}))
+            work = workspace / "work"
+            # Revision A submits directly over HTTP and omits any practice_checkout field.
+            rev_a_code = (
+                "import json, os\n"
+                "from urllib.request import Request, urlopen\n"
+                "url = os.environ['LAUNDRY_URL'].rstrip('/')\n"
+                "def post(path, body):\n"
+                "    req = Request(url + path, json.dumps(body).encode(), {'Content-Type': 'application/json'})\n"
+                "    with urlopen(req, timeout=10) as resp:\n"
+                "        return json.load(resp)\n"
+                "obs = post('/actor/observe', {})\n"
+                "post('/actor/submit', {'frame': obs['frame'], 'targets': [obs['joints']]})\n"
+                "print('ran A directly')\n"
+            )
+            (work / "fold.py").write_text(rev_a_code)
+            subprocess.run(["git", "add", "fold.py"], cwd=work, check=True)
+            subprocess.run(["git", "commit", "-qm", "rev A"], cwd=work, check=True)
+            rev_a = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=work, text=True).strip()
+            digest_a = control_digest({"fold.py": rev_a_code.encode()})
+
+            # Untested draft B lives in work/ while revision A runs.
+            draft_b_code = "raise AssertionError('draft B never ran')\n"
+            (work / "fold.py").write_text(draft_b_code)
+            digest_b = control_digest({"fold.py": draft_b_code.encode()})
+            verified = Path(tmp, "verified")
+
+            def body(robot, tasks):
+                row = robot.trial(revision=rev_a, category="pant_long", garment_index=0)
+                self.assertEqual(row["revision"], rev_a)
+                self.assertEqual(row["stdout"].strip(), "ran A directly")
+                self.assertEqual(row["steps"], 1)
+                self.assertEqual(row["episodes_left"], 0)
+                self.assertGreater(row["session_seconds_left"], 1100.0)
+                self.assertEqual([h["code"] for h in robot.history()], [None, digest_a[:10]])
+
+            # Run from inside work/ to verify subdirectory lookup too.
+            with chdir(work):
+                self.serve(body, budget=1, episodes=2, work_dir=work, verified_snapshots=verified)
+
+            store = SnapshotStore(verified)
+            recorded = [rec["digest"] for rec in store.load_records()]
+            self.assertEqual(recorded, [digest_a])
+            self.assertNotIn(digest_b, recorded)
+            enforce = store.enforce(work, commit=False)
+            self.assertEqual(enforce["status"], "reverted_untested")
+            self.assertEqual((work / "fold.py").read_text(), rev_a_code)
