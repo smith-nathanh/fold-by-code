@@ -8,8 +8,8 @@
 
 | | |
 |---|---|
-| Status | Four rounds complete. Best: round 3, `22/32` on Dev with `pant_long` `6/8` (both targets met). Round 4 fell to `18/32`. **\$23.90** total. |
-| Code | `9d19c89` |
+| Status | Five rounds scored. Round 5 is E010’s best at **25/32 on Dev**, including **7/8 long trousers**. Round 6 paused during practice. Model spend is **\$31.88 of \$40**. |
+| Harness code | Started at `9d19c89`. Round 5 used `75c0080` and round 6 used `3a6aad4`. |
 | Researcher | `claude-fable-5-2` (medium reasoning), `rho-agent` |
 | Verifier | Zero-shot `python -m work.fold` on `splits/dev.json` (32 trials, 8 per category, 600-step cap, no model cost) |
 | Starting state | Empty `work/` |
@@ -52,6 +52,8 @@ Later rounds: the same command with `--max-rounds` raised by one.
 | Dev overall | `20/32` | `21/32` | `22/32` | `22/32` or better |
 | `pant_long` | `0/8` | `0/8` (`1/8` once) | `1/8` | `4/8` or better |
 
+These baselines use the scores recorded at the time. In E007 round 2 (Job 20), seven of eight long-trouser starts met all four official conditions at step 299. Rescoring those archived trajectories gives **28/32** overall. The original seven-condition scorer recorded **21/32**.
+
 - **Success:** `pant_long` at `4/8` or better with the overall score at `22/32` or better, in any round.
 - **Stop early:** after round 2, if `pant_long` is still `0–1/8` and his notes show the stacked-legs, single-pinch design, stop. E009 showed that design does not improve with tuning.
 - **Read before the score, each round:** whether the trouser fold handles each leg separately; whether `work/fold.py` uses its remaining steps to correct a near miss; which condition the Dev table shows as most often missed.
@@ -65,7 +67,7 @@ Later rounds: the same command with `--max-rounds` raised by one.
 
 ## Results
 
-Run directory: `results/e010-fable-scratch/` (Jobs 49–56, 2026-12-06 and 12-07 UTC).
+The local run directory is `results/e010-fable-scratch/`. Jobs 49–59 ran December 6–9, 2026 (UTC). The commit column refers to the agent’s policy repository inside `work/`.
 
 | Round | Jobs (Practice / Dev) | `work/` commit | Dev overall | `pant_short` | `pant_long` | `top_short` | `top_long` | Unstable | Spend |
 |---:|---|---|---:|---:|---:|---:|---:|---:|---:|
@@ -73,6 +75,8 @@ Run directory: `results/e010-fable-scratch/` (Jobs 49–56, 2026-12-06 and 12-07
 | 2 | Job 51 / Job 52 | `49b2133` | `20/32` | `8/8` | `3/8` | `2/8` | `7/8` | 0 | \$8.54 |
 | 3 | Job 53 / Job 54 | `9ab22df` | `22/32` | `8/8` | `6/8` | `2/8` | `6/8` | 0 | \$3.93 |
 | 4 | Job 55 / Job 56 | `3552c97` | `18/32` | `8/8` | `2/8` | `1/8` | `7/8` | 5 | \$4.12 |
+| **5** | **Job 57 / Job 58** | `41200bc` | **25/32** | 8/8 | **7/8** | 4/8 | 6/8 | 2 | \$4.29 |
+| 6 (partial) | Job 59 / — | `e948749` | Unscored | — | — | — | — | — | \$3.68 |
 
 ### Round 1
 
@@ -132,11 +136,26 @@ First round with `DEV_OUTPUT.md`. He searched it in his first two minutes, retur
 - **Trousers lost the far knee.** Condition 3 (`p1–p3`) was missed in 5 of 6 failures at 0.82–0.86; it was missed once in round 3. Dev episode 10 ends as a neat square that fails on that reading alone. The push runs on every trouser grasp.
 - On the same five short-top starts in round 3, four trials had exhausted their step budgets and one had folded. The new instability therefore cost one previously successful short-top fold. Four previously successful long-trouser starts also failed in round 4. This round changed both the policy and the Dev feedback, so it cannot isolate the effect of either.
 
-The library carried forward is the round 4 one; rounds are not reverted. His next report shows `22/32` and `18/32` with the commit each belongs to.
+Round 5 inherited the round 4 library. Its opening report showed both commits, their scores and how many previously successful Dev starts each category had lost.
 
-### Not resolved
+### Round 5
 
-- Short tops fold on the practice garments and not on the Dev ones.
-- He stops early believing his budget is spent.
-- Whether the full Dev output improves subsequent policies.
-- Which of the round 2 changes (Dev readings, removing the fold table, attempt review) mattered.
+The agent tested the shared grasp on the bare table. At the old slide height the gripper stopped 31 mm short. Raising the commanded height by 8 mm brought it within 2 mm of the target. He changed the slide to lift slightly when the gripper pressed into the table. For long trousers, he carried each cuff directly toward its own end of the waistband and adjusted how the arm approached a nearby cuff. Two Train placements where the previous revision had failed both folded in 239 steps on retry.
+
+The final code folded **10 of 11 Train placements**. Those two retries were its only long-trouser trials before Dev. On Dev it folded **7/8 long trousers**, up from 2/8 in round 4. Shorts held at 8/8, short tops rose from 1/8 to 4/8 and long tops fell from 7/8 to 6/8. Two trials ended with simulator instability, one short top and one long top. The median successful fold took 239 steps.
+
+Practice ended after 20 of 48 episodes. Four different garment changes timed out before their first frame. The first three recovered, but the fourth exhausted the session-wide restart limit. The agent had spent \$4.29 of its \$15 cap. For round 6 the harness restored the 120-second reset timeout and replenished the restart allowance after each usable episode.
+
+### Round 6 (practice interrupted)
+
+Job 59 started from `41200bc`. The agent changed how the arms approached the hem and added a second body-fold attempt when a top still measured close to its original length. Across revisions, 13 of 21 completed policy trials folded. Nine other episodes ended in resets. The final code folded **5 of 6 Train trials**, including two long trousers, two long tops and one short top. The shorts trial reached 600 steps.
+
+The model provider stopped the session for insufficient API credit after **30 of 48 practice episodes** and **\$3.68** of model spend. The simulator required zero restarts. The harness verified and saved the policy at `e948749`. Dev evaluation never started, so **25/32 from round 5 remains E010’s latest score**.
+
+**Continuation options.** A fresh agent session can inherit job 59’s policy, Git history and practice logs by passing `results/laundry-practice-20261209T1815Z-job-59/practice-20261209T181730Z/work` as `--prior-work` to the practice launcher. Continuing the same round leaves **18 episodes and \$8.12**. A standard retry through the experiment runner starts from round 5’s scored policy in `results/e010-fable-scratch/current/`. The experiment is paused pending API credit.
+
+### Open questions
+
+- Round 5’s final code folded all five short-top Train garments and four of eight short-top Dev starts. Round 6’s changes to the top fold still need a Dev evaluation.
+- How much the added Dev output, practice comparisons and live budget feedback contributed to the round 5 improvement remains uncertain.
+- E010’s sealed Test performance is still unknown.
