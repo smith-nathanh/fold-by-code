@@ -190,7 +190,7 @@ def main():
                interruption: str | None = None):
         file = run_dir / f"round-{round_num:02d}-summary.json"
         file.write_text(json.dumps(summary, indent=2))
-        entry = {"round": round_num, "commit": _head(work), "only": args.only if round_num else None,
+        entry = {"round_cost_usd": cost, "round": round_num, "commit": _head(work), "only": args.only if round_num else None,
                  "work": str(work), "summary_file": str(file)}
         if interruption:
             entry["practice_interruption"] = interruption
@@ -279,7 +279,8 @@ def main():
             dev_report_path.write_text(report)
             dev_output_path = run_dir / f"round-{round_idx:02d}-dev-output.md"
             if history:
-                dev_output_path.write_text(render_dev_output(history[-1]["summary"]))
+                sheets = dev_output_path.with_suffix(".frames")
+                dev_output_path.write_text(render_dev_output(history[-1]["summary"], sheets))
 
             cap = max(1.0, min(args.max_cost_per_round, args.max_total_cost - state["total_cost_usd"]))
             seed_base = 100 + ((round_idx - 1) * 100) % 800
@@ -300,6 +301,13 @@ def main():
                 submit_args += ["--dev-report", str(dev_report_path)]
             if history:
                 submit_args += ["--dev-output", str(dev_output_path)]
+                if sheets.is_dir() and "DEV_FRAMES/" in dev_output_path.read_text():
+                    submit_args += ["--dev-frames", str(sheets)]
+            archives = {Path(entry["work"]).parent / "experience" for entry in state["history"]}
+            archives.update(Path(path) for path in state.get("practice_archives", []))
+            for archive in sorted(archives):
+                if archive.is_dir():
+                    submit_args += ["--experience", str(archive)]
             if args.demos is not None:
                 submit_args += ["--demos", str(args.demos)]
             if args.harness_cmd:
@@ -314,6 +322,9 @@ def main():
                 return
 
             practice_dir = _latest_subdir(practice_res, "practice-")
+            archive = practice_dir / "experience"
+            if archive.is_dir():
+                state.setdefault("practice_archives", []).append(str(archive.resolve()))
             round_cost = extract_round_cost(practice_dir)
             state["total_cost_usd"] = round(state["total_cost_usd"] + round_cost, 4)
             failure = actor_failure(practice_dir)

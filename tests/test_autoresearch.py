@@ -260,6 +260,18 @@ class LoopTest(unittest.TestCase):
             rows = (tmp / "run/results.tsv").read_text().splitlines()
             self.assertEqual(len(rows), 4)
 
+    def test_archives_sent_only_to_practice(self):
+        with TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            self.run_loop(tmp, "--max-rounds", "1")
+            history = json.loads((tmp / "run/state.json").read_text())["history"]
+            archive = Path(history[0]["work"]).parent / "experience"
+            archive.mkdir()
+            self.run_loop(tmp, "--max-rounds", "2")
+            practice, dev = self.calls(tmp)[-2:]
+            self.assertEqual(practice[practice.index("--experience")+1], str(archive))
+            self.assertNotIn("--experience", dev)
+
     def test_interrupted_dev_eval_resumes_without_repeating_practice(self):
         with TemporaryDirectory() as raw:
             tmp = Path(raw)

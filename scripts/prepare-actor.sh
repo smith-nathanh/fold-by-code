@@ -14,7 +14,7 @@ fi
 mkdir "$dest"
 mkdir "$dest/foldkit" "$dest/work" "$dest/scratch"
 cp "$root"/{TASK.md,pyproject.toml,uv.lock,.python-version} "$dest/"
-cp "$root"/foldkit/{__init__.py,budget.py,client.py,control_identity.py,coverage.py,kinematics.py,logs.py,png.py,revisions.py,scene.py,so101_chain.json} "$dest/foldkit/"
+cp "$root"/foldkit/{__init__.py,budget.py,client.py,control_identity.py,coverage.py,experience.py,kinematics.py,logs.py,png.py,revisions.py,scene.py,so101_chain.json} "$dest/foldkit/"
 if [[ $# -eq 2 ]]; then
   cp -R "$2/." "$dest/work/"
 fi

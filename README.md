@@ -72,7 +72,7 @@ fold-by-code/
 ├── starts/          # fixed pose sets used in early shorts runs
 ├── scripts/         # SkyPilot submission, simulator observer, practice runner, autoresearch driver
 ├── sky/             # SkyPilot GCP L4 job specs
-├── tests/           # CPU unit tests (34 tests, no Isaac required)
+├── tests/           # CPU unit tests (no Isaac required)
 ├── notes/           # engineering notes
 └── media/           # robot control diagram and GIFs of autonomous folds
 ```
@@ -128,6 +128,14 @@ python scripts/autoresearch.py \
 ```
 
 The loop prints where each round's `work/` is and which round scored best; `<run>/current` is always the latest round's, not the best. Every session continues from the one before it and is told each earlier round's Dev score. Nothing is promoted or discarded automatically.
+
+### Experiment data
+
+Pool practice writes a separate `experience/` beside each returned `work/`. The round runner stages previous Train archives for practice, including recorded attempts from interrupted sessions. Keep downloaded result directories in place. For a standalone practice launch, pass `--experience <practice-dir>/experience` once per archive. Older runs without these files still work. The archives contain private Train start recipes and camera data. Keep them outside Git and the actor workspace. Each additional archive adds disk and upload cost. The launcher ships committed sources via `git archive HEAD`.
+
+For local inspection use `from foldkit.experience import Dataset` and `Dataset.open(path_to_experience)`. The [Train data guide](TASK.md#persistent-train-data-and-offline-analysis) covers sampling, label timing, split semantics, physical coverage and replay. Camera data is loaded lazily. The bridge keeps the actual start recipes private and resolves replay IDs against the active pool.
+
+The suite named `dev` records diagnostics in `suite-summary.json`, renders them in `dev-output.md` and creates `DEV_FRAMES/` contact sheets for failures. Autoresearch transfers these to the next practice workspace. The evaluation policy receives neither the Train archive nor Dev feedback. No launch or scoring budget changes are required.
 
 During practice, a garment change that produces no first frame for 120 seconds triggers a simulator restart on the same placement. Once a usable episode finishes, the next interruption gets a fresh allowance of three restarts. If practice ends because the simulator cannot recover, the loop scores the saved library, records the interruption and stops before starting another paid round.
 

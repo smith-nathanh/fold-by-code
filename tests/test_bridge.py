@@ -1112,8 +1112,22 @@ class DemosAndTrialTest(unittest.TestCase):
                 self.assertEqual(digests, digests[:2] * 2 + [digests[1]])
 
             with chdir(workspace):
-                self.serve(compare, budget=1, episodes=6, work_dir=work,
+                archived = Path(tmp, "archive")
+                self.serve(compare, budget=1, episodes=6, work_dir=work, experience=archived,
                            verified_snapshots=Path(tmp, "verified"))
+
+                def replay(robot, tasks):
+                    records = robot.dataset(revision=commits[0])
+                    self.assertEqual(len(records), 2)
+                    self.assertEqual(robot.depth(records[0].frame(0)).tolist(), [[1.]])
+                    self.assertEqual(len(records[0].motion()["commands"]), 1)
+                    pairs = list(robot.regression(*commits, records[:1]))
+                    self.assertEqual(pairs[0]["baseline"]["stdout"].strip(), "old")
+                    self.assertEqual(pairs[0]["candidate"]["stdout"].strip(), "new")
+                    self.assertEqual([t["seed"] for t in tasks], [100, 101, 101])
+
+                self.serve(replay, budget=1, episodes=3, work_dir=work, prior_experience=archived,
+                           experience=Path(tmp, "next"), verified_snapshots=Path(tmp, "verified"))
 
     def test_early_return_releases_trial_and_preserves_remaining_steps(self):
         from foldkit.work_guard import SnapshotStore, control_digest

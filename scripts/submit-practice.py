@@ -86,7 +86,7 @@ def main():
                         help="demonstrations for the --train-split garments (scripts/extract-demos.py --pool), "
                              "replayable by the actor in practice")
     parser.add_argument("--seed-base", type=int, default=100,
-                        help="starting practice seed for --train-split (stays within seed_base..seed_base+799)")
+                        help="first practice seed (standard seeds wrap within 100..899)")
     parser.add_argument("--episodes", type=int, default=None,
                         help="total episodes (defaults to 32 for --train-split, len(--starts)/len(--seeds), 1 for --eval-agent, else 4)")
     parser.add_argument("--budget", type=int, default=None,
@@ -112,7 +112,13 @@ def main():
     parser.add_argument("--rho-repo", type=Path, default=None,
                         help="optional local rho-agent git checkout to archive instead of installing from GitHub")
     parser.add_argument("--max-cost", type=float, default=8, help="model spend cap in USD")
+    parser.add_argument("--experience", type=Path, action="append", default=[],
+                        help="prior Train experience/ directory (repeatable)")
+    parser.add_argument("--dev-frames", type=Path, help="anonymized Dev contact sheets for practice")
     args = parser.parse_args()
+    if (args.experience or args.dev_frames) and (not args.train_split or args.eval_agent or
+            args.eval_module or args.eval_suite or args.debug_session or args.replay_demos):
+        parser.error("experience and Dev frames require Train practice")
     if args.model is None:
         args.model = default_model_for_harness(args.harness)
     if not (args.debug_session or args.replay_demos or args.eval_module or args.eval_suite):
@@ -186,6 +192,22 @@ def main():
             with tarfile.open(stage / "prior-work.tar", "w") as tar:
                 tar.add(args.prior_work, arcname="prior-work")
             mode = "practice-prior-work"
+        if args.experience:
+            with tarfile.open(stage / "experience.tar", "w") as tar:
+                for directory in args.experience:
+                    if not directory.is_dir():
+                        parser.error(f"missing Train archive {directory}")
+                    for meta in directory.glob("*/meta.json"):
+                        for item in meta.parent.iterdir():
+                            if item.is_file() and not item.is_symlink() and (
+                                    item.name in ("meta.json", "start.json", "motion.json")
+                                    or (item.suffix == ".z" and item.stem.isdecimal())):
+                                tar.add(item, arcname=f"{meta.parent.name}/{item.name}")
+        if args.dev_frames:
+            with tarfile.open(stage / "dev-frames.tar", "w") as tar:
+                for item in args.dev_frames.glob("*.jpg"):
+                    if item.is_file() and not item.is_symlink():
+                        tar.add(item, arcname=item.name)
         if args.dev_report:
             shutil.copy(args.dev_report, stage / "dev-report.md")
         if args.dev_output:
@@ -226,6 +248,8 @@ def main():
                           "LAUNDRY_CONSOLIDATE": "1" if args.consolidate and not args.no_consolidate else "0",
                           "LAUNDRY_EVAL_MODULE": args.eval_module or "",
                           "LAUNDRY_HAS_DEV_REPORT": "1" if args.dev_report else "0",
+                          "LAUNDRY_HAS_EXPERIENCE": "1" if args.experience else "0",
+                          "LAUNDRY_HAS_DEV_FRAMES": "1" if args.dev_frames else "0",
                           "LAUNDRY_HAS_DEV_OUTPUT": "1" if args.dev_output else "0",
                           "LAUNDRY_PRACTICE_POOL": "1" if args.train_split else "0",
                           "LAUNDRY_HAS_DEMOS": "1" if args.demos else "0",

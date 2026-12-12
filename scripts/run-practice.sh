@@ -38,6 +38,16 @@ fi
 if [[ ${LAUNDRY_HAS_DEV_OUTPUT:-0} == 1 && -f dev-output.md ]]; then
   cp dev-output.md "$actor_dir/workspace/DEV_OUTPUT.md"
 fi
+unset LAUNDRY_PRIOR_EXPERIENCE
+if [[ ${LAUNDRY_HAS_EXPERIENCE:-0} == 1 ]]; then
+  LAUNDRY_PRIOR_EXPERIENCE=$(mktemp -d "$HOME/train-archive-XXXXXXXX")
+  export LAUNDRY_PRIOR_EXPERIENCE
+  tar -xf experience.tar -C "$LAUNDRY_PRIOR_EXPERIENCE"
+fi
+if [[ ${LAUNDRY_HAS_DEV_FRAMES:-0} == 1 ]]; then
+  mkdir "$actor_dir/workspace/DEV_FRAMES"
+  tar -xf dev-frames.tar -C "$actor_dir/workspace/DEV_FRAMES"
+fi
 # Install actor Python environment and selected coding-agent harness.
 harness="${LAUNDRY_HARNESS:-rho-agent}"
 export UV_PYTHON_INSTALL_DIR="$actor_dir/python" UV_LINK_MODE=copy
@@ -136,6 +146,9 @@ cleanup() {
   fi
   kill "$bridge" 2>/dev/null || true
   wait "$bridge" 2>/dev/null || true
+  if [[ -n ${LAUNDRY_PRIOR_EXPERIENCE:-} ]]; then
+    rm -rf -- "$LAUNDRY_PRIOR_EXPERIENCE"
+  fi
   sudo cp -a "$actor_dir/workspace/work" "$out/work" 2>/dev/null || true
   for f in sessions agent-result.json finalize-result.json consolidation-result.json; do
     if sudo test -e "$actor_dir/$f"; then sudo cp -a "$actor_dir/$f" "$out/"; fi

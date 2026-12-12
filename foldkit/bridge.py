@@ -17,6 +17,7 @@ from threading import Condition, Thread
 from time import monotonic
 from uuid import uuid4
 
+from .diagnostics import Archive, Trace
 from .png import write_png
 from .video import encode_episode_frames
 from .work_guard import ChangedControlFiles, SnapshotStore, control_digest, control_files
@@ -62,7 +63,8 @@ class Session:
                  choose_pose=False, max_attempts_per_start=3, tasks=None,
                  practice_pool=None, seed_base=100, reset_timeout=None,
                  work_dir=None, work_user=None, verified_snapshots=None,
-                 expose_checks=False, expose_effort=False, demos=None):
+                 expose_checks=False, expose_effort=False, demos=None,
+                 experience=None, prior_experience=None, pictures=False):
         if max_attempts_per_start <= 0:
             raise ValueError("max_attempts_per_start must be positive")
         self.practice_pool = None
@@ -179,7 +181,24 @@ class Session:
         self.episode_ended = None  # why this episode stopped; None while it runs
         self.next_wanted = False
         self.ended = None  # why the whole session stopped
+        self.archive = (Archive(experience, prior_experience, self.practice_pool)
+                        if experience and self.practice_pool and self.expose_checks else None)
+        self.pictures = pictures
+        self.trace = self._new_trace()
         self.start = monotonic()
+
+    def _new_trace(self):
+        folder = self.archive.root / f"{self.practice_session_id}-{self.episode}" if self.archive else None
+        sim_log = Path(self.log.name).with_name("sim.log") if isinstance(getattr(self.log, "name", None), str) else None
+        return Trace(folder, self.pictures, sim_log)
+
+    def _record_trace(self, operation, *args):
+        try:
+            return operation(*args)
+        except (ValueError, KeyError, OSError, TypeError, RuntimeError, IndexError) as exc:
+            if not self.trace.errors:
+                self.trace.errors.append(str(exc))
+                self.record(event="recording_error", episode=self.episode, error=str(exc))
 
     def _make_practice_task(self, category, garment_index, demo=None):
         pool = self.practice_pool[category]
@@ -189,9 +208,10 @@ class Session:
             return {"garment": pool[idx], "kind": category, "seed": 0,
                     "pose": list(self.demos[category][idx][demo]["pose"]),
                     "garment_index": idx, "demo": demo}
-        # Keep practice seeds strictly inside [seed_base, seed_base + 799] so
-        # they stay disjoint from Dev (1000..1003) and Test (9000..9009).
+        # Standard practice starts cycle within 100..899, including later rounds.
         seed = self.practice_seed_base + (self.practice_seed_step % 800)
+        if 100 <= self.practice_seed_base < 900:
+            seed = 100 + (seed - 100) % 800
         self.practice_seed_step += 1
         return {
             "garment": pool[idx],
@@ -252,6 +272,10 @@ class Session:
                 "placement_id": self.placement_id,
                 "run_kind": kind, "control_digest": digest, "revision": revision if digest else None}
 
+    def _attempts(self, index):
+        past = sum(row["start_index"] == index for row in self.history)
+        return past + int(self.episode_ended is None and self.start_index == index)
+
     def _starts_total(self):
         return len(self.tasks)
 
@@ -289,7 +313,10 @@ class Session:
             # Let the client open another bounded HTTP wait on this episode
             # while the watchdog starts a fresh simulator.
             return {"pending_reset_episode": wanted}
-        if data.get("practice_start") is not None and data["practice_start"] != self.start_index:
+        requested = data.get("practice_start")
+        if isinstance(requested, str) and self.archive:
+            requested, _ = self.archive.replay(requested, self.tasks, self.demos)
+        if requested is not None and requested != self.start_index:
             raise ValueError("a different start was already being loaded; retry the requested practice_start")
         if self.frame is None:
             return self.status()
@@ -358,6 +385,10 @@ class Session:
                     row["demo"] = cur["demo"]
             if self.expose_checks and self.checks is not None:
                 row["checks_passed"] = list(self.checks["passed"])
+            if self.archive:
+                meta = self._record_trace(self.trace.publish, row, cur, self.scene)
+                if meta:
+                    self.archive.add(meta, cur, self.trace.folder)
             self.history.append(row)
             self.episode_digest = None
             self.final_checks, self.checks = self.checks, None
@@ -523,6 +554,16 @@ class Session:
                     obs.pop("garment_id", None)
                     obs.pop("placement_id", None)
                 return obs
+            if path == "/actor/dataset":
+                if not self.archive or trial_id is not None:
+                    raise ValueError("recordings are only available to the Train researcher")
+                if "pairs" in data:
+                    for key in data["pairs"]:
+                        index, _ = self.archive.replay(key, self.tasks, self.demos)
+                        if self._attempts(index) + 2 > self.max_attempts_per_start:
+                            raise ValueError("attempt limit would prevent paired replay")
+                    return {}
+                return self.archive.query(data)
             if path == "/actor/review":
                 return self._review(data)
             if path == "/actor/budget":
@@ -561,10 +602,14 @@ class Session:
                 if not self.actor_reset_allowed:
                     raise ValueError("resets are disabled during this evaluation episode")
                 practice_start = data.get("practice_start")
+                restored = None
+                if isinstance(practice_start, str) and self.archive:
+                    practice_start, restored = self.archive.replay(practice_start, self.tasks, self.demos)
+                    data = dict(data, practice_start=practice_start)
                 if practice_start is not None:
                     if self.practice_pool is None:
                         raise ValueError("practice_start is available only in Train practice")
-                    if type(practice_start) is not int or not 0 <= practice_start < len(self.tasks):
+                    if type(practice_start) is not int or not 0 <= practice_start < len(self.tasks) + int(restored is not None):
                         raise ValueError("practice_start must be an existing start_index from this session")
                     if data.get("same_start") or any(
                             data.get(k) is not None for k in ("category", "garment_index", "demo", "pose")):
@@ -581,9 +626,7 @@ class Session:
                     raise ValueError("no episodes left in this session")
                 replay = None
                 if practice_start is not None:
-                    attempts = sum(row["start_index"] == practice_start for row in self.history)
-                    if self.episode_ended is None and self.start_index == practice_start:
-                        attempts += 1  # this reset also finishes the current attempt
+                    attempts = self._attempts(practice_start)
                     if attempts >= self.max_attempts_per_start:
                         raise ValueError(f"attempt limit ({self.max_attempts_per_start}) reached for start {practice_start}")
                     replay = (practice_start, attempts)
@@ -637,6 +680,8 @@ class Session:
                             f"attempt limit ({self.max_attempts_per_start}) reached for start "
                             f"{self.start_index}; call reset() to move to the next start"
                         )
+                if restored and practice_start == len(self.tasks):
+                    self.tasks.append(restored)
                 self.next_pose = pose
                 self.next_same_start = same_start
                 self.next_practice_start = replay
@@ -746,6 +791,8 @@ class Session:
                     # Stalled/crashed during garment switch or reset before frame 0:
                     # replay this exact episode on the fresh simulator without losing a slot.
                     self.last_observation = None
+                    self.trace = self._new_trace()
+                    self.checks = None
                     self.restarting_sim = True
                     self.reset_started_at = None
                 elif self.started and self.episode_ended is None:
@@ -792,6 +839,7 @@ class Session:
                     if self.ended or self.sim_restarts != generation:
                         return {"shutdown": True}
                     self.episode += 1
+                    self.trace = self._new_trace()
                     self.steps = 0
                     self.submitted_sources.clear()
                     self.submitted_digests.clear()
@@ -870,6 +918,7 @@ class Session:
                                    "distances": [float(x) for x in seen.get("check_distances") or []][:count],
                                    "scored_step": (self.steps if path == "/update_check_status"
                                                    else scored_step(self.steps))}
+                    self.trace.scores[self.checks["scored_step"]] = self.checks
             if path == "/update_check_status":
                 if self.expose_checks and self.checks is not None and self.last_observation is not None:
                     self.last_observation["fold_checks"] = self.checks
@@ -900,6 +949,10 @@ class Session:
             if not all(math.isfinite(x) and abs(x) <= MAX_JOINT_READING for x in joints):
                 # The physics diverged. Stop now; the rest of the chunk would be
                 # played into a broken simulation and the readings mean nothing.
+                self.trace.capture_warnings()
+                self.trace.invalid = [{"index": i, "value": str(x)} for i, x in enumerate(joints)
+                                      if not math.isfinite(x) or abs(x) > MAX_JOINT_READING]
+                self.record(event="instability", episode=self.episode, **self.trace.summary()["instability"])
                 self.finish_episode("simulator_unstable")
                 return {"stop": True}
             snapshot = {
@@ -918,6 +971,7 @@ class Session:
                 self.trail.append({"step": self.steps, "image": snapshot["images"]["top"]})
             if self.review_dir is not None and self.review_error is None:
                 self._save_review_frame(snapshot)
+            self._record_trace(self.trace.observe, snapshot, self.scene)
             self.last_observation = snapshot
             if (self.checks is not None and len(data.get("check_status") or []) > len(self.checks["passed"])
                     and all(self.checks["passed"])):
@@ -957,7 +1011,9 @@ class Session:
                 if self.episode_ended or self.sim_restarts != generation:
                     return {"stop": True}
             self.steps += 1
-            return {"actions": self.pending.popleft()}
+            action = self.pending.popleft()
+            self.trace.targets.append(action)
+            return {"actions": action}
 
 
 def server_for(session, port):
@@ -971,7 +1027,7 @@ def server_for(session, port):
                 trial_id, _, route = path[len("/trial/"):].partition("/")
                 path = "/" + route
             if path in ("/actor/observe", "/actor/submit", "/actor/spec", "/actor/reset", "/actor/history", "/actor/budget",
-                        "/actor/demo", "/actor/trail", "/actor/review", "/actor/start_trial", "/actor/end_trial"):
+                        "/actor/demo", "/actor/dataset", "/actor/trail", "/actor/review", "/actor/start_trial", "/actor/end_trial"):
                 route = path
             elif trial_id is None and path.startswith(simulator_prefix + "/"):
                 route = path[len(simulator_prefix):]
@@ -1103,6 +1159,8 @@ def main():
                           verified_snapshots=args.verified_snapshots,
                           expose_checks=args.expose_checks,
                           expose_effort=args.expose_effort,
+                          experience=args.log.parent / "experience" if practice_pool else None,
+                          prior_experience=os.environ.get("LAUNDRY_PRIOR_EXPERIENCE"),
                           demos=json.loads(args.demos.read_text()) if args.demos else None)
         with server_for(session, args.port) as server:
             url_file = args.log.with_suffix(args.log.suffix + ".sim-url")

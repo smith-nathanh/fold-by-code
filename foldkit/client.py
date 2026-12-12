@@ -149,6 +149,37 @@ class Robot:
         """Overhead frames kept every 60 steps of the current or last episode: [{"step", "image"}]."""
         return self._post("/actor/trail", {})["frames"]
 
+    def dataset(self, **filters):
+        """Query archived Train attempts, including completed episodes in this session."""
+        import base64
+        from .experience import Dataset, Episode
+        def read(key, file):
+            payload = self._post("/actor/dataset", {"id": key, "file": file})
+            return base64.b64decode(payload["payload"])
+        rows = self._post("/actor/dataset", {})["episodes"]
+        return Dataset(Episode(row, read) for row in rows).select(**filters)
+
+    def regression(self, baseline, candidate, recordings):
+        """Run both revisions on each selected historical Train start, charging ordinary episodes."""
+        from .revisions import resolve_policy_revision
+        baseline = resolve_policy_revision(self._work_dir(), baseline)
+        candidate = resolve_policy_revision(self._work_dir(), candidate)
+        recordings = list(recordings)
+        ids = {ep.meta["placement_id"] for ep in recordings}
+        if not recordings or len(ids) != len(recordings):
+            raise ValueError("choose one recording per distinct Train placement")
+        if 2*len(ids) > self.observe()["episodes_left"]:
+            raise ValueError("insufficient episodes for the regression suite")
+        self._post("/actor/dataset", {"pairs": [ep.meta["id"] for ep in recordings]})
+        for ep in recordings:
+            old = self.trial(revision=baseline, practice_start=ep.meta["id"])
+            if old.get("placement_id") != ep.meta["placement_id"]:
+                raise RuntimeError("recorded Train placement changed")
+            new = self.trial(revision=candidate, practice_start=old["start_index"])
+            if new.get("placement_id") != old["placement_id"]:
+                raise RuntimeError("paired Train placement changed")
+            yield {"baseline": old, "candidate": new}
+
     def record_review(self):
         """Enable lossless recording on the paused first frame of a Train attempt."""
         obs = self.observe()
