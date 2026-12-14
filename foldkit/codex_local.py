@@ -154,7 +154,10 @@ def drive(cluster, tag, model, effort, stopped, logs, *, seconds=WALL_SECONDS, s
                            "exercise a short Train trial, inspect a recording, and finish within 15 minutes. "
                            "There is no Dev evaluation.")
             else:
-                prompt += f"\nAt most {seconds} seconds of researcher time remain in this round."
+                prompt += (f"\nAt most {seconds} seconds of researcher time remain in this round. "
+                           "Check r.budget()['session_seconds_left'] before long trials. "
+                           "Leave time to finish your notes, commit tested work and end your turn "
+                           "before the deadline, even if episodes remain. A forced timeout pauses Dev.")
             log = logs / "codex.jsonl"
             err = logs / "codex.stderr"
             failure = None

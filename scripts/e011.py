@@ -38,7 +38,7 @@ def main():
         state = json.loads((run / "state.json").read_text())
         if state.get("experiment") != "e011-codex-local":
             parser.error("refusing to inherit a different run")
-    shared = ["--harness", "codex-local", "--train-split", "splits/train.json",
+    shared = ["--harness", "codex-local", "--model", "gpt-6.3-astra", "--train-split", "splits/train.json",
               "--demos", str(demos), "--reasoning-effort", "medium"]
     print("Local ChatGPT login verified. 20 Train garments, 500 demonstrations, 32 Dev starts.", flush=True)
     if args.smoke:
