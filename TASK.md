@@ -187,6 +187,36 @@ For one trial at a time, use `r.trial(revision="baseline", category="top_short",
 
 Your job in this session is to build and harden a reusable, camera-driven folding library in `work/` across as many distinct starts and garment categories as this session offers. Do not stop after your first fold if episodes remain—test on new poses and categories, fix what goes wrong, and verify generalizations.
 
+### Persistent Train data and offline analysis
+
+The practice researcher can use `r.dataset()` from a terminal or scratch script. This includes finished episodes from this session and the Train archives supplied by the launcher. A reset keeps these samples. Call it again to see newly finished episodes. Keep research and scorer labels out of the autonomous entrypoint. Evaluation has no dataset access.
+
+```python
+from foldkit import Robot
+from foldkit.experience import fit_classifier, evaluate
+r = Robot()
+data = r.dataset(category="top_short", run_kind="policy")
+print(data.coverage("width_m", width=0.05))
+if data:
+    ep = data[0]
+    print(ep.meta, ep.scores())
+    print(ep.motion()["samples"][:2])
+    if 0 in ep.meta["frames"]:
+        rgb = r.rgb(ep.frame(0), "top")
+```
+
+- Use `data.select(reason="budget")` or filter by exact metadata fields. `ep.meta` includes session, episode, garment and placement IDs, outcome, run kind, control digest, scene calibration, available frame steps and diagnostics. `ep.revision` is a pinned commit when verified. Working copies can have a digest without a revision. The full archive includes interactive attempts, resets and interruptions. Filter for your question.
+- `ep.frame(step)` returns a sampled observation without scorer labels. The archive keeps step zero, every tenth step and the last valid observation when available. RGB from all three cameras uses JPEG. Depth is lossless. For exact images or other steps in the active episode, still use `review=True` before reset. `ep.motion()` includes all issued commands and valid joint samples, with modelled gripper positions. A sample's target is the preceding command, absent at step zero. A final command may have no following observation. `ep.scores()` is a separate timeline keyed by `scored_step`. A terminal score can arrive after the last image. Check `ep.meta["diagnostics"]["recording_errors"]` for missing data.
+- `train, valid = data.split(by="garment", fraction=.2, seed=0)` holds out entire garments. Use `by="placement"` to hold out starts including every repeat. Both require at least two groups. Split before fitting or tuning. `fit_classifier(train, features, step=100, label=label)` fits a NumPy linear classifier with ridge regularization. Supply a function from a frame to a finite feature vector and a function from an episode to a scalar class. `evaluate(predictor, valid, step=100, label=label)` reports accuracy and evaluated/skipped counts. Both default to final success as the label. Missing steps are skipped, so later steps can exclude early successes. You can also use your own models.
+- `data.coverage(feature, width)` groups by category and lower bin edge. Missing values have edge `None`. Features include approximate initial footprint `x_m`, `y_m`, `width_m`, `length_m`, `area_m2`, `aspect` and principal axis `axis_deg` modulo 180. These come from depth and may include segmentation errors. Execution features include maximum horizontal gripper reach `reach_m`, minimum joint limit margin `limit_margin_rad`, `tracking_mae_rad` and `steps`.
+- `ep = data.sample("x_m", width=.05, seed=1)` chooses a placement from a sparsely represented observed bin, counting distinct placements. It cannot synthesize unseen poses. Use normal fresh starts to expand support. Save `ep.meta["id"]` to assemble a persistent suite. Replay with `r.trial(revision="HEAD", practice_start=ep.meta["id"])` or iterate `r.regression("HEAD~1", "HEAD", [ep])` for paired results. Each pair consumes two new episodes. Replays obey the per-session attempt cap and require the original garment in the current pool and the same demonstration if applicable. A numeric start index is still local to the current session.
+
+On Dev, `DEV_OUTPUT.md` also includes scorer trajectories, simultaneous pass counts, measured motion and tracking summaries, and links to failed-trial contact sheets when recorded. Stationary means every measured joint changed by less than 0.001 rad from the previous sample. Repeated commands count identical consecutive issued targets. Instability diagnostics include recent valid measurements, the last command and invalid joint indices. These summaries describe observations and do not establish the cause of a failure.
+
+For optional first-pass statistics, print the exact line `FOLD_PASS first` at the beginning of the initial pass and `FOLD_PASS recovery` when a later correction begins. Dev reports these self-reported stages separately from official scoring. Unmarked trials are excluded from these statistics.
+
+## Evaluation
+
 **Automated evaluation contract (`python -m work.fold`):** After a practice session, an automated zero-shot verifier runs **`python -m work.fold`** (with no CLI arguments, connecting via `Robot()`) on unseen starts and unseen garments across **all four categories** (`pant_short`, `pant_long`, `top_short`, `top_long`) with **one episode per trial (no resets, no `practice_category` key) and a 600-step action budget**.
 - `work/__init__.py` and `work/fold.py` MUST exist and be runnable directly via `python -m work.fold`.
 - `work.fold` must automatically classify the garment from camera/depth observations, complete a clean fold well under 600 steps (ideally 200–450 steps), and **never** call `r.reset()` or read `obs["practice_category"]`.

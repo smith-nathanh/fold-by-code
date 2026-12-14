@@ -15,6 +15,7 @@ and writes:
 from __future__ import annotations
 
 import argparse
+import base64
 from collections import defaultdict, OrderedDict
 import json
 import os
@@ -233,7 +234,7 @@ def failure_logs(fails: list[dict]) -> list[str]:
     return lines
 
 
-def render_dev_output(summary: dict) -> str:
+def render_dev_output(summary: dict, sheets=None) -> str:
     """Everything each Dev trial's own process printed, for the next Researcher.
 
     Trials are grouped by category and outcome; failed trials carry the same
@@ -249,6 +250,28 @@ def render_dev_output(summary: dict) -> str:
                              ("folded", [e for e in eps if e.get("reason") == "success"])):
             for idx, e in enumerate(group, 1):
                 lines += [f"## `{kind}` trial {idx} that {label}: `{e.get('reason')}` at step {e.get('steps')}", ""]
+                diag = e.get("diagnostics")
+                if diag and summary.get("suite") == "dev":
+                    lines += ["Best simultaneous pass count: " + str(diag["best_passed"]),
+                              "Stationary joint fraction (<0.001 rad per step): " + str(diag["stationary_fraction"]),
+                              "Repeated command fraction: " + str(diag["hold_fraction"]),
+                              "Mean / peak absolute joint tracking error (rad): "
+                              + str(diag["tracking_mae_rad"]) + " / " + str(diag["tracking_peak_rad"]), ""]
+                    if diag["scores"]:
+                        lines.append("Score step | Passed | Distance ratios")
+                        lines.append("---|---|---")
+                        for score in diag["scores"]:
+                            ratios = " ".join(f"{v:.3f}" for v in score["distances"])
+                            lines.append(f'{score["scored_step"]} | {sum(score["passed"])} | {ratios}')
+                        lines.append("")
+                    if "instability" in diag:
+                        lines.extend(["Last valid samples and invalid joint indices", "~~~json",
+                                      json.dumps(diag["instability"]), "~~~", ""])
+                    if sheets and e.get("sheet") and kind in CATEGORIES and label == "did not fold":
+                        sheets.mkdir(parents=True, exist_ok=True)
+                        name = f"{kind}-{idx}.jpg"
+                        (sheets / name).write_bytes(base64.b64decode(e["sheet"], validate=True))
+                        lines.extend([f"![Overhead frames](DEV_FRAMES/{name})", ""])
                 for name in ("stdout", "stderr"):
                     text = (e.get(name) or "").strip("\n")
                     if text:
@@ -297,6 +320,14 @@ def render_dev_report(summary: dict, previous: dict | None = None) -> str:
             f"{c_med} | {stats['unstable']} | {stats['errors']} |"
         )
 
+    marked = [e for e in summary.get("episodes", []) if e.get("pass_stage") in ("first", "recovery")]
+    if marked:
+        first = sum(e["pass_stage"] == "first" and e["reason"] == "success" for e in marked)
+        recovery = [e for e in marked if e["pass_stage"] == "recovery"]
+        recovered = sum(e["reason"] == "success" for e in recovery)
+        lines += ["", f"Policy-marked trials: {len(marked)}/{summary['total']}. "
+                  f"First-pass folds: {first}/{len(marked)}. "
+                  f"Folds after starting recovery: {recovered}/{len(recovery)}."]
     if previous is not None:
         lines += _paired_outcome_table(summary, previous)
     lines += ["", "## Trials that did not fold", "",
@@ -369,7 +400,7 @@ def run_task_batch(tasks: list[dict], *,
                    module_timeout: int = 450,
                    reset_timeout: int = 120,
                    sim_launcher: list[str] | None = None,
-                   on_episode=None) -> tuple[list[dict], bool]:
+                   on_episode=None, diagnostics=False) -> tuple[list[dict], bool]:
     """Run an ordered batch of (possibly multi-garment) tasks against one Isaac process.
 
     LeHome's remote_loop switches garments in place via env.switch_garment().
@@ -385,7 +416,7 @@ def run_task_batch(tasks: list[dict], *,
             timeout=300, reset_timeout=reset_timeout,
             episodes=len(tasks), frames=out_dir / "frames",
             frame_every=2, encode_video=True,
-            tasks=tasks, max_attempts_per_start=1,
+            tasks=tasks, max_attempts_per_start=1, pictures=diagnostics,
         )
         with server_for(session, port) as server:
             url = f"http://127.0.0.1:{server.server_port}"
@@ -467,6 +498,13 @@ def run_task_batch(tasks: list[dict], *,
                         rec["error"] = err
                     if checks and reason != "success":
                         rec["checks"] = checks
+                    if diagnostics:
+                        rec["diagnostics"] = session.trace.summary()
+                        markers = stdout.splitlines()
+                        if "FOLD_PASS first" in markers and "characters omitted ..." not in stdout:
+                            rec["pass_stage"] = "recovery" if "FOLD_PASS recovery" in markers else "first"
+                        if reason != "success":
+                            rec["sheet"] = session._record_trace(session.trace.sheet)
                     results.append(rec)
                     if on_episode:
                         on_episode(rec)
@@ -532,14 +570,14 @@ def run_garment_group(garment: str, kind: str, tasks: list[dict], *,
                       port: int = 0,
                       module_timeout: int = 450,
                       sim_launcher: list[str] | None = None,
-                      max_restarts: int = 3, on_episode=None) -> list[dict]:
+                      max_restarts: int = 3, on_episode=None, diagnostics=False) -> list[dict]:
     """Run a garment in its own simulator, recovering unfinished starts."""
     return _run_with_recovery(
         tasks, module=module, budget=budget, max_restarts=max_restarts,
         batch_directory=lambda run: out_dir if run == 0 else out_dir / f"restart-{run:02d}",
         actor_python=actor_python, workspace=workspace,
         actor_user=actor_user, port=port, module_timeout=module_timeout,
-        sim_launcher=sim_launcher, on_episode=on_episode,
+        sim_launcher=sim_launcher, on_episode=on_episode, diagnostics=diagnostics,
     )
 
 
@@ -600,7 +638,7 @@ def main():
     options = dict(module=args.module, budget=args.budget, actor_python=args.actor_python,
                    workspace=args.workspace, actor_user=args.actor_user, port=args.port,
                    module_timeout=args.module_timeout, max_restarts=args.max_restarts,
-                   on_episode=record)
+                   on_episode=record, diagnostics=suite_name == "dev")
     try:
         if args.restart_per_garment:
             for g_idx, ((garment, kind), group_tasks) in enumerate(groups):
@@ -616,7 +654,7 @@ def main():
 
     summary = summarize_suite(all_episodes, args.module, suite_name)
     (args.output / "dev-report.md").write_text(render_dev_report(summary))
-    (args.output / "dev-output.md").write_text(render_dev_output(summary))
+    (args.output / "dev-output.md").write_text(render_dev_output(summary, args.output / "DEV_FRAMES"))
     write_json(summary_file, summary)
     progress_file.unlink()
     print(f"Suite '{suite_name}' complete: {summary['folded']}/{summary['total']} folded "

@@ -45,6 +45,13 @@ def render_history(history: list[dict]) -> str:
                      + " | ".join(cell(h, c) for c in cats) + " |")
     last = history[-1]
     lines += ["", f"The library in `work/` now is round {last['round']}'s (commit `{last.get('commit') or '?'}`)."]
+    if len(history) > 1 and last.get("round_cost_usd", 0) > 0:
+        prev = history[-2]["summary"]
+        if prev.get("total") == last["summary"].get("total"):
+            delta = last["summary"]["folded"] - prev["folded"]
+            cost = last["round_cost_usd"]
+            lines += ["", f"Last round: {delta:+d} Dev folds for ${cost:.2f} in model spend "
+                      f"({delta / cost:+.2f} net folds per model dollar)."]
     for entry in history:
         if entry.get("practice_interruption"):
             lines += ["", f"Round {entry['round']} practice was interrupted. {entry['practice_interruption']}"]

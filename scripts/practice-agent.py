@@ -142,6 +142,8 @@ async def main():
                     "Call r.spec() to see available categories (`practice_pool`), demonstrations "
                     "(`demos`, when provided), episodes, and retry limits. Run whole attempts with "
                     "`r.trial(...)`; review=True lets you inspect any recorded Train step before resetting. "
+                    "r.dataset() gives persistent Train sensor, motion and score histories across rounds. "
+                    "See TASK.md for offline evaluation, physical coverage and historical regression runs. "
                     "r.compare(...) runs two work/ commits on matching starts of the Train garments you choose "
                     "and the candidate on fresh positions. Use r.coverage('HEAD') or r.coverage(baseline, candidate) "
                     "to see which garments and placements each revision ran on (see TASK.md). During practice, "

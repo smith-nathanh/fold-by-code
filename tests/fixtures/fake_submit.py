@@ -49,3 +49,14 @@ else:
             + json.dumps({"event": "end", "reason": reason}) + "\n")
     if os.environ.get("FAKE_JOB_FAILS"):
         sys.exit(1)  # the job failed after the session's result was fetched
+    if "--harness" in args and args[args.index("--harness")+1] == "codex-local":
+        sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+        from foldkit.work_guard import SnapshotStore
+        store = SnapshotStore(work.parent/"verified-work")
+        store.record(work, episode=0, step=0)
+        (work.parent/"work-guard.json").write_text(json.dumps(store.enforce(work)))
+        (work.parent/"episode.jsonl").write_text('{"event":"start","episode":0}\n')
+        (work.parent/"experience").mkdir()
+        (work.parent/"agent-result.json").write_text(json.dumps({
+            "status": "error" if fatal else "completed",
+            "fatal_error": "usage limit" if fatal else None, "usage": {"total_input_tokens": 100}}))

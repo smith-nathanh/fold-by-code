@@ -144,6 +144,11 @@ def main():
     parser.add_argument("--dry-run", action="store_true",
                         help="print planned commands without launching SkyPilot jobs")
     args = parser.parse_args()
+    local = args.harness == "codex-local"
+    if local:
+        from foldkit.codex_local import checkpoint, used_episodes
+        if args.harness_cmd or args.env_file:
+            parser.error("codex-local uses the Mac's ChatGPT login, without --env-file or --harness-cmd")
     if args.model is None:
         args.model = "claude-fable-5-2" if args.harness == "rho-agent" else default_model_for_harness(args.harness)
     try:
@@ -174,10 +179,17 @@ def main():
         "completed_rounds": 0, "total_cost_usd": 0.0, "history": [], "started": False,
     }
 
+    if local:
+        state.setdefault("experiment", args.run_dir.name)
+
     def save_state():
-        state_path.write_text(json.dumps(state, indent=2))
+        temp = state_path.with_suffix(".tmp")
+        temp.write_text(json.dumps(state, indent=2))
+        temp.replace(state_path)
 
     def dev_eval(work: Path) -> dict:
+        if args.dry_run:
+            raise SystemExit("[dry-run] Would resume Dev verification only.")
         res = _run_submit(args.sky_python, [
             "--prior-work", str(work),
             "--eval-suite", str(args.dev_split),
@@ -190,7 +202,7 @@ def main():
                interruption: str | None = None):
         file = run_dir / f"round-{round_num:02d}-summary.json"
         file.write_text(json.dumps(summary, indent=2))
-        entry = {"round": round_num, "commit": _head(work), "only": args.only if round_num else None,
+        entry = {"round_cost_usd": cost, "round": round_num, "commit": _head(work), "only": args.only if round_num else None,
                  "work": str(work), "summary_file": str(file)}
         if interruption:
             entry["practice_interruption"] = interruption
@@ -246,7 +258,7 @@ def main():
             round_cost = float(pending.get("round_cost", 0.0))
             print(f"\n=== Round {round_idx}: resuming Dev verifier for {practice_dir} ===", flush=True)
         else:
-            if state["total_cost_usd"] >= args.max_total_cost:
+            if not local and state["total_cost_usd"] >= args.max_total_cost:
                 print(f"Stopping: total spend ${state['total_cost_usd']:.2f} >= ${args.max_total_cost:.2f}.", flush=True)
                 break
             history = [{**h, "summary": _summary_of(h)} for h in state["history"]]
@@ -279,32 +291,51 @@ def main():
             dev_report_path.write_text(report)
             dev_output_path = run_dir / f"round-{round_idx:02d}-dev-output.md"
             if history:
-                dev_output_path.write_text(render_dev_output(history[-1]["summary"]))
+                sheets = dev_output_path.with_suffix(".frames")
+                dev_output_path.write_text(render_dev_output(history[-1]["summary"], sheets))
 
             cap = max(1.0, min(args.max_cost_per_round, args.max_total_cost - state["total_cost_usd"]))
-            seed_base = 100 + ((round_idx - 1) * 100) % 800
+            consumed = state.get("local_episodes_used", 0) if local else 0
+            episodes = args.episodes - consumed
+            if episodes <= 0:
+                raise SystemExit("No practice slots remain for this interrupted round. Increase --episodes to extend it.")
+            seed_base = 100 + ((round_idx - 1) * 100 + consumed) % 800
+            limit = f"ChatGPT allowance, {episodes} episodes" if local else f"cap=${cap:.2f}"
             print(f"\n=== Round {round_idx}: practice ({args.model}, {args.only or 'all categories'}, "
-                  f"cap=${cap:.2f}, seed_base={seed_base}) ===", flush=True)
+                  f"{limit}, seed_base={seed_base}) ===", flush=True)
             submit_args = [
                 "--train-split", str(train_split),
                 "--seed-base", str(seed_base),
-                "--episodes", str(args.episodes),
+                "--episodes", str(episodes),
                 "--max-attempts-per-start", str(args.max_attempts_per_start),
                 "--budget", str(args.budget),
                 "--harness", args.harness,
                 "--model", args.model,
                 "--reasoning-effort", args.reasoning_effort,
-                "--max-cost", f"{cap:.2f}",
             ]
+            if not local:
+                submit_args += ["--max-cost", f"{cap:.2f}"]
             if report:
                 submit_args += ["--dev-report", str(dev_report_path)]
             if history:
                 submit_args += ["--dev-output", str(dev_output_path)]
+                if sheets.is_dir() and "DEV_FRAMES/" in dev_output_path.read_text():
+                    submit_args += ["--dev-frames", str(sheets)]
+            archives = {Path(entry["work"]).parent / "experience" for entry in state["history"]}
+            archives.update(Path(path) for path in state.get("practice_archives", []))
+            for archive in sorted(archives):
+                if archive.is_dir():
+                    submit_args += ["--experience", str(archive)]
             if args.demos is not None:
                 submit_args += ["--demos", str(args.demos)]
             if args.harness_cmd:
                 submit_args += ["--harness-cmd", args.harness_cmd]
-            if current.exists():
+            if local and state.get("local_checkpoint"):
+                prior = Path(state["local_checkpoint"])
+                if not checkpoint(prior):
+                    raise SystemExit("Saved practice checkpoint is missing or has changed.")
+                submit_args += ["--prior-work", str(prior / "work")]
+            elif current.exists():
                 submit_args += ["--prior-work", str(current)]
             if args.env_file is not None:
                 submit_args += ["--env-file", str(args.env_file)]
@@ -314,9 +345,27 @@ def main():
                 return
 
             practice_dir = _latest_subdir(practice_res, "practice-")
+            archive = practice_dir / "experience"
+            if archive.is_dir():
+                state.setdefault("practice_archives", []).append(str(archive.resolve()))
             round_cost = extract_round_cost(practice_dir)
             state["total_cost_usd"] = round(state["total_cost_usd"] + round_cost, 4)
             failure = actor_failure(practice_dir)
+            if local:
+                valid = checkpoint(practice_dir)
+                attempt = json.loads((practice_dir / "agent-result.json").read_text())
+                state.setdefault("local_runs", []).append(dict(
+                    round=round_idx, practice_dir=str(practice_dir), usage=attempt.get("usage", {}),
+                    status=attempt.get("status"), model=args.model))
+                if valid:
+                    state["local_checkpoint"] = str(practice_dir)
+                if failure or not valid:
+                    state["local_episodes_used"] = consumed + used_episodes(practice_dir)
+                    state["pending_eval"] = None
+                    save_state()
+                    issue = failure or "no verified work.fold checkpoint"
+                    raise SystemExit(f"Round {round_idx} paused before Dev: {issue}. "
+                                     f"Saved {practice_dir}. Rerun to use remaining episodes.")
             if failure:
                 # Never score or continue from a session the provider cut off:
                 # record the spend, leave the round open, and stop.
@@ -333,6 +382,8 @@ def main():
             save_state()
 
         work = practice_dir / "work"
+        if local and not checkpoint(practice_dir):
+            raise SystemExit("Refusing to evaluate unverified local practice work.")
         interruption = practice_interruption(practice_dir)
         if interruption:
             print(f"Round {round_idx} practice was interrupted. {interruption}", flush=True)
@@ -348,11 +399,15 @@ def main():
         _copy_work(work, current)
         record(round_idx, work, summary, round_cost, "SCORED", f"folds {before} -> {summary['folded']}", interruption)
         state["pending_eval"] = None
+        state.pop("local_checkpoint", None)
+        state.pop("local_episodes_used", None)
         state["completed_rounds"] = round_idx
         save_state()
         cats = ", ".join(f"{c}={format_cat_cell(summary, c)}" for c in CATEGORIES)
+        spend = ("ChatGPT plan" if local else
+                 f"round_cost=${round_cost:.2f} | total_cost=${state['total_cost_usd']:.2f}")
         print(f"Round {round_idx}: dev {before} -> {summary['folded']}/{summary['total']} [{cats}] | "
-              f"round_cost=${round_cost:.2f} | total_cost=${state['total_cost_usd']:.2f} | work: {work}",
+              f"{spend} | work: {work}",
               flush=True)
         if interruption and round_idx < args.max_rounds:
             print("Stopping before the next paid practice round because simulator recovery failed.", flush=True)

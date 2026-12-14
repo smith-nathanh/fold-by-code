@@ -72,7 +72,7 @@ fold-by-code/
 ├── starts/          # fixed pose sets used in early shorts runs
 ├── scripts/         # SkyPilot submission, simulator observer, practice runner, autoresearch driver
 ├── sky/             # SkyPilot GCP L4 job specs
-├── tests/           # CPU unit tests (34 tests, no Isaac required)
+├── tests/           # CPU unit tests (no Isaac required)
 ├── notes/           # engineering notes
 └── media/           # robot control diagram and GIFs of autonomous folds
 ```
@@ -89,9 +89,17 @@ This exercises the HTTP bridge, in-place multi-garment practice pool & category 
 
 ### 2. Run a cloud practice session or zero-shot evaluation (SkyPilot + GCP L4)
 
-`scripts/submit-practice.py` stages committed code (`git archive HEAD`) and syncs results back to `results/`. Practice defaults to [rho-agent](https://github.com/smith-nathanh/rho-agent). Choose Claude Code (`--harness claude-code`), Codex (`--harness codex`), or Gemini CLI (`--harness gemini-cli`), or supply your own command with `--harness custom --harness-cmd '…'`.
+`scripts/submit-practice.py` stages committed code (`git archive HEAD`) and syncs results back to `results/`. Practice defaults to [rho-agent](https://github.com/smith-nathanh/rho-agent). Both the submission script and the autoresearch loop accept `--harness`.
 
-For practice, supply the model provider’s key (`ANTHROPIC_API_KEY`, `OPENAI_API_KEY`, or `GEMINI_API_KEY`) through the environment, a local `.env`, or `--env-file`.
+| Harness | Where the coding agent runs | Authentication |
+|---|---|---|
+| [`codex-local`](#local-codex-with-remote-physics) | Your Mac, with the simulator on SkyPilot | Local Codex CLI signed in with ChatGPT |
+| `codex` | SkyPilot VM | `OPENAI_API_KEY` |
+| `rho-agent`, `claude-code`, `gemini-cli` | SkyPilot VM | Provider API key for the selected model |
+
+For API-backed practice, supply the provider key through the environment, a local `.env`, or `--env-file`. You can also provide a custom command with `--harness custom --harness-cmd '…'`.
+
+**The following examples submit live GPU jobs.** For a local plan only, skip to [Local Codex with remote physics](#local-codex-with-remote-physics).
 
 ```bash
 # Multi-garment clean-slate practice session (agent switches freely across splits/train.json)
@@ -128,6 +136,42 @@ python scripts/autoresearch.py \
 ```
 
 The loop prints where each round's `work/` is and which round scored best; `<run>/current` is always the latest round's, not the best. Every session continues from the one before it and is told each earlier round's Dev score. Nothing is promoted or discarded automatically.
+
+### Local Codex with remote physics
+
+Use `--harness codex-local` to let `codex exec` write and test the folding policy directly. It uses your ChatGPT allowance and bypasses rho-agent. The simulator, robot, and authoritative `work/` Git checkout stay on the GPU VM. Dev runs the frozen policy independently.
+
+**Setup.** Run `uv sync --locked` and check that `codex login status` reports ChatGPT. Use a current Codex CLI, rsync, and the project's SkyPilot installation at `~/.local/share/uv/tools/skypilot/bin/python`. Live practice requires noninteractive SSH to the SkyPilot alias `laundry-practice`. Keep the Mac awake and connected throughout practice.
+
+**Preview a new experiment** from the repo root. Choose a fresh run directory to start with an empty policy. Reusing a run directory resumes its recorded state.
+
+```sh
+uv run --locked python scripts/autoresearch.py --dry-run \
+  --harness codex-local --run-dir results/my-codex-run \
+  --train-split splits/train.json --dev-split splits/dev.json \
+  --episodes 48 --budget 600 --max-rounds 1
+```
+
+Removing `--dry-run` submits paid GPU jobs and consumes Codex allowance. API dollar caps do not limit this mode. Omit `--env-file` and `--harness-cmd`. For a local readiness check with 500 demonstrations, run `uv run --locked python scripts/e011.py`. See the [E011 guide](experiments/E011-codex-local.md) for the separate smoke test, logs and quota recovery.
+
+**Access and persistence.** Local shell commands run in temporary scratch space with network access disabled. They can read the Python runtime, project virtual environment, minimal system files and downloaded snapshots. A separate trusted [MCP adapter](foldkit/local_tools.py) handles SSH without forwarding the SSH agent. It exposes four tools to Codex.
+
+| Tool | What it does |
+|---|---|
+| `practice` | Run a shell command in the isolated Train workspace on the VM |
+| `image` | Inspect a remote camera image |
+| `download` | Copy a remote file into a read-only local snapshot |
+| `upload` | Send a local file to the matching remote path under `work/` or `scratch/` |
+
+Only the remote `work/` policy is eligible for evaluation. Commit changes there before handover. The launcher discards local scratch when the session ends.
+
+### Experiment data
+
+Pool practice writes a separate `experience/` beside each returned `work/`. The round runner stages previous Train archives for practice, including recorded attempts from interrupted sessions. Keep downloaded result directories in place. For a standalone practice launch, pass `--experience <practice-dir>/experience` once per archive. Older runs without these files still work. The archives contain private Train start recipes and camera data. Keep them outside Git and the actor workspace. Each additional archive adds disk and upload cost. The launcher ships committed sources via `git archive HEAD`.
+
+For local inspection use `from foldkit.experience import Dataset` and `Dataset.open(path_to_experience)`. The [Train data guide](TASK.md#persistent-train-data-and-offline-analysis) covers sampling, label timing, split semantics, physical coverage and replay. Camera data is loaded lazily. The bridge keeps the actual start recipes private and resolves replay IDs against the active pool.
+
+The suite named `dev` records diagnostics in `suite-summary.json`, renders them in `dev-output.md` and creates `DEV_FRAMES/` contact sheets for failures. Autoresearch transfers these to the next practice workspace. The evaluation policy receives neither the Train archive nor Dev feedback. No launch or scoring budget changes are required.
 
 During practice, a garment change that produces no first frame for 120 seconds triggers a simulator restart on the same placement. Once a usable episode finishes, the next interruption gets a fresh allowance of three restarts. If practice ends because the simulator cannot recover, the loop scores the saved library, records the interruption and stops before starting another paid round.
 

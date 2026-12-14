@@ -8,6 +8,8 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+from concurrent.futures import ThreadPoolExecutor
+from threading import Event
 import uuid
 
 import sky
@@ -86,7 +88,7 @@ def main():
                         help="demonstrations for the --train-split garments (scripts/extract-demos.py --pool), "
                              "replayable by the actor in practice")
     parser.add_argument("--seed-base", type=int, default=100,
-                        help="starting practice seed for --train-split (stays within seed_base..seed_base+799)")
+                        help="first practice seed (standard seeds wrap within 100..899)")
     parser.add_argument("--episodes", type=int, default=None,
                         help="total episodes (defaults to 32 for --train-split, len(--starts)/len(--seeds), 1 for --eval-agent, else 4)")
     parser.add_argument("--budget", type=int, default=None,
@@ -112,7 +114,23 @@ def main():
     parser.add_argument("--rho-repo", type=Path, default=None,
                         help="optional local rho-agent git checkout to archive instead of installing from GitHub")
     parser.add_argument("--max-cost", type=float, default=8, help="model spend cap in USD")
+    parser.add_argument("--local-smoke", action="store_true", help="short codex-local integration check")
+    parser.add_argument("--experience", type=Path, action="append", default=[],
+                        help="prior Train experience/ directory (repeatable)")
+    parser.add_argument("--dev-frames", type=Path, help="anonymized Dev contact sheets for practice")
     args = parser.parse_args()
+    local = args.harness == "codex-local"
+    if args.local_smoke and (not local or args.episodes != 4 or args.prior_work):
+        parser.error("--local-smoke requires four codex-local episodes from scratch")
+    if local:
+        if (not args.train_split or args.eval_agent or args.eval_module or args.eval_suite
+                or args.debug_session or args.replay_demos or args.consolidate or args.harness_cmd):
+            parser.error("codex-local supports Train practice only, without consolidation")
+        from foldkit import codex_local
+        codex_local.preflight()
+    if (args.experience or args.dev_frames) and (not args.train_split or args.eval_agent or
+            args.eval_module or args.eval_suite or args.debug_session or args.replay_demos):
+        parser.error("experience and Dev frames require Train practice")
     if args.model is None:
         args.model = default_model_for_harness(args.harness)
     if not (args.debug_session or args.replay_demos or args.eval_module or args.eval_suite):
@@ -163,7 +181,7 @@ def main():
             args.garment = garments_map[first_kind][0]
     repo = Path(__file__).resolve().parents[1]
     key = ""
-    if not (args.debug_session or args.replay_demos or args.eval_module or args.eval_suite):
+    if not local and not (args.debug_session or args.replay_demos or args.eval_module or args.eval_suite):
         key_name = api_key_env_name(args.harness, args.model)
         key = _load_api_key(key_name, args.env_file, repo)
     with tempfile.TemporaryDirectory() as tmp:
@@ -186,6 +204,22 @@ def main():
             with tarfile.open(stage / "prior-work.tar", "w") as tar:
                 tar.add(args.prior_work, arcname="prior-work")
             mode = "practice-prior-work"
+        if args.experience:
+            with tarfile.open(stage / "experience.tar", "w") as tar:
+                for directory in args.experience:
+                    if not directory.is_dir():
+                        parser.error(f"missing Train archive {directory}")
+                    for meta in directory.glob("*/meta.json"):
+                        for item in meta.parent.iterdir():
+                            if item.is_file() and not item.is_symlink() and (
+                                    item.name in ("meta.json", "start.json", "motion.json")
+                                    or (item.suffix == ".z" and item.stem.isdecimal())):
+                                tar.add(item, arcname=f"{meta.parent.name}/{item.name}")
+        if args.dev_frames:
+            with tarfile.open(stage / "dev-frames.tar", "w") as tar:
+                for item in args.dev_frames.glob("*.jpg"):
+                    if item.is_file() and not item.is_symlink():
+                        tar.add(item, arcname=item.name)
         if args.dev_report:
             shutil.copy(args.dev_report, stage / "dev-report.md")
         if args.dev_output:
@@ -220,12 +254,15 @@ def main():
                           "LAUNDRY_EPISODES": str(args.episodes),
                           "LAUNDRY_MAX_ATTEMPTS_PER_START": str(args.max_attempts_per_start),
                           "LAUNDRY_HARNESS": args.harness,
+                          "LAUNDRY_LOCAL_SECONDS": "900" if args.local_smoke else "8520",
                           "LAUNDRY_HARNESS_CMD": args.harness_cmd,
                           "LAUNDRY_MODEL": args.model,
                           "LAUNDRY_REASONING_EFFORT": args.reasoning_effort,
                           "LAUNDRY_CONSOLIDATE": "1" if args.consolidate and not args.no_consolidate else "0",
                           "LAUNDRY_EVAL_MODULE": args.eval_module or "",
                           "LAUNDRY_HAS_DEV_REPORT": "1" if args.dev_report else "0",
+                          "LAUNDRY_HAS_EXPERIENCE": "1" if args.experience else "0",
+                          "LAUNDRY_HAS_DEV_FRAMES": "1" if args.dev_frames else "0",
                           "LAUNDRY_HAS_DEV_OUTPUT": "1" if args.dev_output else "0",
                           "LAUNDRY_PRACTICE_POOL": "1" if args.train_split else "0",
                           "LAUNDRY_HAS_DEMOS": "1" if args.demos else "0",
@@ -239,7 +276,7 @@ def main():
             task.update_secrets({"RHO_AGENT_API_KEY": key})
         # The VM stops when idle. A stopped VM can restart only in its own zone,
         # so the results are copied here while it is still up.
-        request = sky.launch(task, cluster_name=CLUSTER, idle_minutes_to_autostop=30)
+        request = sky.launch(task, cluster_name=CLUSTER, idle_minutes_to_autostop=5 if local else 30)
         print("SkyPilot launch request:", request, flush=True)
         job, _ = sky.stream_and_get(request)
     print("Practice job:", job, flush=True)
@@ -247,8 +284,25 @@ def main():
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%MZ")
     dest = repo / "results" / f"{CLUSTER}-{stamp}-job-{job}"
     code = None
+    local_result = None
     try:
-        code = sky.tail_logs(CLUSTER, job, follow=True)
+        if local:
+            stopped = Event()
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                future = pool.submit(codex_local.drive, CLUSTER, run_tag, args.model,
+                                     args.reasoning_effort, stopped, dest / "local",
+                                     seconds=900 if args.local_smoke else codex_local.WALL_SECONDS)
+                try:
+                    code = sky.tail_logs(CLUSTER, job, follow=True)
+                finally:
+                    stopped.set()
+                    try:
+                        local_result = future.result()
+                    except Exception as error:
+                        local_result = dict(harness="codex-local", status="error", usage={},
+                                            fatal_error=f"Local driver failed: {error}")
+        else:
+            code = sky.tail_logs(CLUSTER, job, follow=True)
         print("Job exit code:", code, flush=True)
     finally:
         dest.mkdir(parents=True, exist_ok=True)
@@ -256,12 +310,23 @@ def main():
             ["rsync", "-a", f"{CLUSTER}:laundry-work/results/{run_tag}/", f"{dest}/"],
             check=False,
         )
+        if local_result is not None and not res.returncode:
+            sessions = list(dest.glob("practice-*"))
+            if len(sessions) != 1:
+                raise RuntimeError("expected exactly one local practice handover")
+            practice = sessions[0]
+            status = practice / "local-status"
+            if code != 0 or not status.is_file() or status.read_text().strip() != "completed":
+                local_result.update(status="error", fatal_error="remote practice interrupted")
+            (practice / "agent-result.json").write_text(json.dumps(local_result, indent=2))
         if res.returncode == 0:
             print("Results copied to", dest, flush=True)
         elif code == 0:
             raise SystemExit(f"Failed to rsync results from {run_tag} (exit code {res.returncode})")
         else:
             print(f"Warning: rsync from {run_tag} failed (exit code {res.returncode})", flush=True)
+    if local_result and local_result.get("fatal_error"):
+        raise SystemExit(local_result["fatal_error"])
     if code:
         raise SystemExit(f"Job failed with exit code {code}")
 
