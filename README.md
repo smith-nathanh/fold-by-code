@@ -129,6 +129,10 @@ python scripts/autoresearch.py \
 
 The loop prints where each round's `work/` is and which round scored best; `<run>/current` is always the latest round's, not the best. Every session continues from the one before it and is told each earlier round's Dev score. Nothing is promoted or discarded automatically.
 
+### Local Codex with remote physics
+
+[E011](experiments/E011-codex-local.md) runs the researcher on the Mac with its ChatGPT login. SkyPilot hosts the isolated policy checkout, robot and simulator. Run `uv run --locked python scripts/e011.py` for the local readiness check. The E011 wrapper defaults to a dry run. The lower-level launch scripts still submit live jobs by default.
+
 ### Experiment data
 
 Pool practice writes a separate `experience/` beside each returned `work/`. The round runner stages previous Train archives for practice, including recorded attempts from interrupted sessions. Keep downloaded result directories in place. For a standalone practice launch, pass `--experience <practice-dir>/experience` once per archive. Older runs without these files still work. The archives contain private Train start recipes and camera data. Keep them outside Git and the actor workspace. Each additional archive adds disk and upload cost. The launcher ships committed sources via `git archive HEAD`.

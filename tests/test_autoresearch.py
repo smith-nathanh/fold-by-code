@@ -260,6 +260,31 @@ class LoopTest(unittest.TestCase):
             rows = (tmp / "run/results.tsv").read_text().splitlines()
             self.assertEqual(len(rows), 4)
 
+    def test_local_quota_checkpoint_preserves_budget_and_separates_dev(self):
+        with TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            args = ["--max-rounds", "1", "--harness", "codex-local", "--episodes", "48"]
+            failed = self.run_loop(tmp, *args, env={"FAKE_FATAL": "1"}, check=False)
+            self.assertNotEqual(failed.returncode, 0)
+            self.assertIn("paused before Dev", failed.stderr)
+            state = json.loads((tmp/"run/state.json").read_text())
+            self.assertEqual(state["local_episodes_used"], 1)
+            self.assertEqual(len(self.calls(tmp)), 1)
+            self.run_loop(tmp, *args)
+            start, resume, dev = self.calls(tmp)
+            self.assertNotIn("--prior-work", start)
+            self.assertNotIn("--max-cost", start)
+            self.assertEqual(resume[resume.index("--episodes")+1], "47")
+            self.assertEqual(resume[resume.index("--seed-base")+1], "101")
+            self.assertEqual(resume[resume.index("--prior-work")+1], state["local_checkpoint"]+"/work")
+            self.assertIn("--experience", resume)
+            self.assertIn("--eval-suite", dev)
+            self.assertNotIn("--experience", dev)
+            state = json.loads((tmp/"run/state.json").read_text())
+            self.assertEqual(state["completed_rounds"], 1)
+            self.assertEqual(len(state["local_runs"]), 2)
+            self.assertNotIn("local_checkpoint", state)
+
     def test_archives_sent_only_to_practice(self):
         with TemporaryDirectory() as raw:
             tmp = Path(raw)

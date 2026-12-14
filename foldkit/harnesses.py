@@ -4,6 +4,7 @@ Supports:
   - rho-agent   (default, Anthropic/OpenAI via rho_agent SDK + bwrap sandbox)
   - claude-code (Anthropic Claude Code CLI: `claude -p ... --output-format json`)
   - codex       (OpenAI Codex CLI: `codex exec --json ...`)
+  - codex-local (ChatGPT login on the Mac, dispatched by submit-practice.py)
   - gemini-cli  (Google Gemini CLI: `gemini --output-format json --yolo -p ...`)
   - custom      (arbitrary CLI template via LAUNDRY_HARNESS_CMD)
 """
@@ -24,12 +25,13 @@ import time
 from .budget import SessionBudget
 
 
-SUPPORTED_HARNESSES = ("rho-agent", "claude-code", "codex", "gemini-cli", "custom")
+SUPPORTED_HARNESSES = ("rho-agent", "claude-code", "codex", "codex-local", "gemini-cli", "custom")
 
 DEFAULT_MODELS = {
     "rho-agent": "gpt-6.2-sol",
     "claude-code": "claude-fable-5-2",
     "codex": "gpt-6.2-sol",
+    "codex-local": "default",
     "gemini-cli": "gemini-4-neon",
     "custom": "gpt-6.2-sol",
 }
@@ -140,6 +142,8 @@ def default_model_for_harness(harness: str) -> str:
 
 
 def api_key_env_name(harness: str, model: str) -> str:
+    if harness == "codex-local":
+        raise ValueError("codex-local requires local ChatGPT login, never an API key")
     if harness == "claude-code":
         return "ANTHROPIC_API_KEY"
     if harness == "codex":
@@ -163,7 +167,7 @@ def validate_harness_model_pair(harness: str, model: str) -> None:
         )
     if harness == "claude-code" and (model.startswith("gpt-") or model.startswith("gemini-")):
         raise ValueError(f"Model {model!r} does not match harness 'claude-code'")
-    if harness == "codex" and (model.startswith("claude-") or model.startswith("gemini-")):
+    if harness in ("codex", "codex-local") and (model.startswith("claude-") or model.startswith("gemini-")):
         raise ValueError(f"Model {model!r} does not match harness 'codex'")
     if harness == "gemini-cli" and (model.startswith("claude-") or model.startswith("gpt-")):
         raise ValueError(f"Model {model!r} does not match harness 'gemini-cli'")

@@ -2,8 +2,11 @@
 # Run on the prepared simulator VM. SkyPilot injects one process-scoped secret.
 set -euo pipefail
 set +x
-: "${RHO_AGENT_API_KEY:?missing model API credential}"
-key=$RHO_AGENT_API_KEY
+if [[ ${LAUNDRY_HARNESS:-} == codex-local ]]; then
+  key=""
+else
+  key=${RHO_AGENT_API_KEY:?missing model API credential}
+fi
 unset RHO_AGENT_API_KEY OPENAI_API_KEY ANTHROPIC_API_KEY GEMINI_API_KEY CODEX_API_KEY RHO_AGENT_BASE_URL RHO_AGENT_API
 umask 077
 export PATH="$HOME/.local/bin:$PATH"
@@ -97,6 +100,9 @@ else
     install_global_cli gemini @google/gemini-cli
   fi
 fi
+if [[ "$harness" == codex-local ]]; then
+  cp foldkit/local_tools.py "$actor_dir/workspace/"
+fi
 sudo chown -R laundryactor:laundryactor "$actor_dir"
 # Record inherited --prior-work control files (if any) so clean rollbacks to
 # the inherited library always pass verified-code enforcement.
@@ -175,6 +181,10 @@ uv run --locked python -m foldkit.sim_supervisor \
   --sim-url-file "$out/episode.jsonl.sim-url" \
   --log "$out/sim.log" &
 sim=$!
+if [[ "$harness" == codex-local ]]; then
+  timeout -k 30 165m bash scripts/local-actor.sh "$actor_dir" "$out" "$root"
+  exit 0
+fi
 # Use the actor's own uid; no cloud keys in its environment. Only that uid can
 # enter the workspace. The two paths are ones the trial must find unreadable.
 printf '%s\n' "$key" | sudo -u laundryactor -H env -i -C "$actor_dir/workspace" LAUNDRY_HARNESS="$harness" LAUNDRY_HARNESS_CMD="${LAUNDRY_HARNESS_CMD:-}" LAUNDRY_MODEL="${LAUNDRY_MODEL:-gpt-6.2-sol}" LAUNDRY_MAX_COST="${LAUNDRY_MAX_COST:-8}" LAUNDRY_STARTS="$starts" LAUNDRY_REASONING_EFFORT="${LAUNDRY_REASONING_EFFORT:-medium}" LAUNDRY_CONSOLIDATE="${LAUNDRY_CONSOLIDATE:-0}" LAUNDRY_EVAL_AGENT="${LAUNDRY_EVAL_AGENT:-0}" HOME=/home/laundryactor USER=laundryactor PATH="$actor_dir/venv/bin:/usr/local/bin:/usr/bin:/bin" timeout -k 30 165m "$actor_dir/venv/bin/python" run_trial.py "$out" "$root"
