@@ -39,6 +39,14 @@ SCORE_EVERY = 30
 # actor's trial montage. They are frames the actor could have observed itself.
 TRAIL_EVERY = 60
 
+# Public calibration fields from scripts/sim-observer.py. Do not pass unrelated
+# simulator metadata or diagnostic messages on to a frozen policy.
+EVAL_SCENE_FIELDS = {"top_camera_position", "top_camera_quat_ros_wxyz", "top_camera_intrinsics"} | {
+    f"{arm}_{field}" for arm in ("left", "right")
+    for field in ("base_position", "root_position", "base_quat_wxyz", "root_quat_wxyz",
+                  "joint_names", "joint_limits", "wrist_camera_intrinsics")
+}
+
 
 def official_conditions(count):
     """How many of the simulator's conditions the competition's own checker tests.
@@ -53,6 +61,16 @@ def official_conditions(count):
 def scored_step(step):
     """The step on which the scorer last computed the values seen at ``step``."""
     return 0 if step < SCORE_EVERY - 1 else step - (step + 1) % SCORE_EVERY
+
+
+def _evaluation_observation(obs):
+    """Give the policy a single trial's view without changing the verifier's ledger."""
+    fields = ("frame", "step", "remaining", "stall_seconds_left", "joints", "images",
+              "depth", "wrist_cameras", "done", "reason", "targets_issued")
+    return {**{key: obs[key] for key in fields if key in obs},
+            "episode": 0, "episodes_left": 0, "start_index": 0, "start_attempt": 0,
+            "starts_total": 1, "starts_folded": int(obs.get("reason") == "success"),
+            "can_retry_same_start": False}
 
 
 class Session:
@@ -546,6 +564,8 @@ class Session:
                 else:
                     waited = monotonic() - self.frame_at
                     obs = {**self.frame, "stall_seconds_left": round(self.timeout - waited, 1)}
+                if not self.actor_reset_allowed:
+                    return _evaluation_observation(obs)
                 if self.trial_id is not None and monotonic() < self.trial_deadline:
                     obs["trial_active"] = True
                 if trial_id is not None:
@@ -555,7 +575,7 @@ class Session:
                     obs.pop("placement_id", None)
                 return obs
             if path == "/actor/dataset":
-                if not self.archive or trial_id is not None:
+                if not self.actor_reset_allowed or not self.archive or trial_id is not None:
                     raise ValueError("recordings are only available to the Train researcher")
                 if "pairs" in data:
                     for key in data["pairs"]:
@@ -565,15 +585,23 @@ class Session:
                     return {}
                 return self.archive.query(data)
             if path == "/actor/review":
+                if not self.actor_reset_allowed:
+                    raise ValueError("attempt review is available only in Train practice")
                 return self._review(data)
             if path == "/actor/budget":
                 # Reading the budget also works while a garment resets or an action is in flight.
-                return {"episodes_left": 0 if self.ended else self.episodes - self.episode - 1}
+                left = 0 if self.ended or not self.actor_reset_allowed else self.episodes - self.episode - 1
+                return {"episodes_left": left}
             if path == "/actor/history":
+                if not self.actor_reset_allowed:
+                    return {"episodes": []}
                 return {"episodes": [dict(row) for row in self.history]}
             if path == "/actor/trail":
+                # The simulator clears the trail on every new episode.
                 return {"frames": [dict(entry) for entry in self.trail]}
             if path == "/actor/demo":
+                if not self.actor_reset_allowed:
+                    raise ValueError("demonstrations are available only in Train practice")
                 cat, idx, number = data.get("category"), data.get("garment_index"), data.get("demo", 0)
                 found = self.demos.get(cat) if isinstance(cat, str) else None
                 if (found is None or type(idx) is not int or type(number) is not int
@@ -589,6 +617,10 @@ class Session:
                         "max_chunk": MAX_CHUNK,
                         "stall_timeout_s": self.timeout, "cameras": ["top", "left", "right"],
                         "scene": self.scene}
+                if not self.actor_reset_allowed:
+                    if self.scene is not None:
+                        spec["scene"] = {k: v for k, v in self.scene.items() if k in EVAL_SCENE_FIELDS}
+                    return dict(spec, episodes=1, starts=1, varied_starts=False, max_attempts_per_start=1)
                 if self.practice_pool is not None:
                     spec["practice_pool"] = {k: len(v) for k, v in self.practice_pool.items()}
                     if self.demos:

@@ -39,15 +39,17 @@ def main():
         if state.get("experiment") != "e011-codex-local":
             parser.error("refusing to inherit a different run")
     shared = ["--harness", "codex-local", "--train-split", "splits/train.json",
-              "--demos", str(demos), "--budget", "600", "--reasoning-effort", "medium"]
+              "--demos", str(demos), "--reasoning-effort", "medium"]
     print("Local ChatGPT login verified. 20 Train garments, 500 demonstrations, 32 Dev starts.", flush=True)
     if args.smoke:
-        cmd = [str(sky_python), "scripts/submit-practice.py", *shared, "--episodes", "4", "--local-smoke"]
+        cmd = [str(sky_python), "scripts/submit-practice.py", *shared, "--budget", "600",
+               "--episodes", "4", "--local-smoke"]
         if not args.launch:
             print("[dry-run] Separate smoke session:", *cmd)
             return
     else:
         cmd = [sys.executable, "scripts/autoresearch.py", *shared, "--episodes", "48",
+               "--train-budget", "600", "--dev-budget", "600",
                "--run-dir", str(run), "--dev-split", "splits/dev.json", "--max-rounds", "1"]
         if not args.launch:
             cmd.append("--dry-run")

@@ -55,8 +55,14 @@ else:
         store = SnapshotStore(work.parent/"verified-work")
         store.record(work, episode=0, step=0)
         (work.parent/"work-guard.json").write_text(json.dumps(store.enforce(work)))
-        (work.parent/"episode.jsonl").write_text('{"event":"start","episode":0}\n')
+        (work.parent/"episode.jsonl").write_text(
+            '{"event":"start","episode":0,"task":{"garment_name":"fixture","seed":1}}\n'
+            '{"event":"episode_end","episode":0,"reason":"success","targets_issued":59}\n')
         (work.parent/"experience").mkdir()
+        seconds = int(os.environ.get("FAKE_SECONDS", "125"))
+        Path(args[args.index("--local-receipt")+1]).write_text(json.dumps({
+            "research_seconds": seconds, "results": str(res)}))
         (work.parent/"agent-result.json").write_text(json.dumps({
+            "research_seconds": seconds,
             "status": "error" if fatal else "completed",
             "fatal_error": "usage limit" if fatal else None, "usage": {"total_input_tokens": 100}}))

@@ -502,6 +502,66 @@ class BridgeTest(unittest.TestCase):
         finally:
             worker.join(4)
 
+    def test_evaluation_policy_only_sees_current_trial(self):
+        tasks = [dict(garment=f"shirt{i}", kind="top_long", seed=i) for i in range(3)]
+        session = Session("shirt0", "top_long", 0, 2, io.StringIO(), tasks=tasks, episodes=3,
+                          timeout=3, max_attempts_per_start=1)
+
+        def simulate():
+            for index in range(3):
+                session.handle("/next_task", {})
+                session.handle("/reset", {})
+                sensors = observation()
+                sensors["observation.images.top_rgb"] = {"marker": index}
+                sensors["scene"] = {"top_camera_position": [0, 0, 1], "episode": index}
+                session.handle("/infer", sensors)
+                if index == 1:
+                    session.handle("/infer", sensors)
+                    session.handle("/infer", sensors)
+                else:
+                    session.handle("/update_check_status", {"check_status": [True]})
+
+        worker = Thread(target=simulate)
+        worker.start()
+        try:
+            for index, reason in enumerate(("success", "budget", "success")):
+                actual = session.handle("/actor/reset" if index else "/actor/observe", {})
+                self.assertEqual(actual["episode"], index)
+                session.actor_reset_allowed = False
+                with self.assertRaisesRegex(ValueError, "resets are disabled"):
+                    session.handle("/actor/reset", {})
+                with self.assertRaises(ValueError):
+                    session.handle("/actor/observe", {"reset_episode": 0})
+                spec = session.handle("/actor/spec", {})
+                self.assertEqual((spec["episodes"], spec["starts"], spec["varied_starts"],
+                                  spec["max_attempts_per_start"]), (1, 1, False, 1))
+                self.assertEqual(spec["action_budget"], 2)
+                self.assertEqual(spec["scene"], {"top_camera_position": [0, 0, 1]})
+                while True:
+                    obs = session.handle("/actor/observe", {})
+                    self.assertEqual((obs["episode"], obs["episodes_left"], obs["start_index"],
+                                      obs["start_attempt"], obs["starts_total"], obs["starts_folded"],
+                                      obs["can_retry_same_start"]),
+                                     (0, 0, 0, 0, 1, int(obs.get("reason") == "success"), False))
+                    self.assertEqual(session.handle("/actor/budget", {}), {"episodes_left": 0})
+                    self.assertEqual(session.handle("/actor/history", {}), {"episodes": []})
+                    self.assertEqual(session.handle("/actor/trail", {})["frames"],
+                                     [{"step": 0, "image": {"marker": index}}])
+                    if obs.get("done"):
+                        self.assertEqual(obs["reason"], reason)
+                        break
+                    self.assertEqual(obs["remaining"], 2 - obs["step"])
+                    session.handle("/actor/submit", {"frame": obs["frame"], "targets": [[0]*12]})
+                session.actor_reset_allowed = True
+                actual = session.handle("/actor/observe", {})
+                self.assertEqual((actual["episode"], actual["start_index"], actual["starts_total"],
+                                  actual["starts_folded"]), (index, index, 3, 1 + int(index == 2)))
+                self.assertEqual(len(session.handle("/actor/history", {})["episodes"]), index + 1)
+        finally:
+            with session.changed:
+                session.finish("test_done")
+            worker.join(4)
+
     def test_overhead_frames_are_saved_for_replay(self):
         with TemporaryDirectory() as tmp:
             session = Session("shirt", "top_long", 7, 7, io.StringIO(), timeout=3,

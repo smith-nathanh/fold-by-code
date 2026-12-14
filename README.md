@@ -58,7 +58,7 @@ When a practice or evaluation run executes on the VM, the agent runs as an unpri
     └── tests/           # agent's offline perception & planning regression tests
 ```
 
-Evaluator files (`experiments/`, `splits/`, `scripts/`, logs) remain inside `chmod 700 "$HOME"`, `iptables` blocks `laundryactor` from all local ports except the bridge (`8765`) and cloud metadata (`169.254.169.254`), and a preflight script verifies isolation before the agent's first turn.
+The evaluator keeps its files and logs in a private home directory. Firewall rules block `laundryactor` from cloud metadata and limit local TCP access to the bridge on port 8765. A preflight check runs before practice. Each frozen suite trial runs in a new Linux sandbox with its own home, temporary directories and scratch space.
 
 ## Repository layout
 
@@ -135,7 +135,22 @@ python scripts/autoresearch.py \
   --max-rounds 2
 ```
 
-The loop prints where each round's `work/` is and which round scored best; `<run>/current` is always the latest round's, not the best. Every session continues from the one before it and is told each earlier round's Dev score. Nothing is promoted or discarded automatically.
+The loop prints where each round's `work/` is and which round scored best. `<run>/current` always holds the latest round's policy. Every session continues from the one before it and is told each earlier round's Dev score. Nothing is promoted or discarded automatically.
+
+### Practice and evaluation budgets
+
+`scripts/autoresearch.py` has independent `--train-budget` and `--dev-budget` limits, both defaulting to 600 actions per episode. Its legacy `--budget` flag affects Train only. For a single job, `scripts/submit-practice.py --budget` sets that job's limit. E011 explicitly sets both limits to 600.
+
+Every allocated Train episode still costs one slot. See `practice-*/train-summary.json` for a session and `<run>/round-NN-train.json` for a round, including resumed local sessions.
+
+| Counter | Meaning |
+|---|---|
+| `observation_only_resets` | The simulator produced the starting frame, then reset before any robot action. |
+| `physical_attempts` | At least one robot action was issued, including partial attempts and demo replays. |
+| `other_zero_step_episodes` | All other slots without an issued action, including pre-frame failures. |
+| `unique_placements` | Distinct garment and initial placement pairs with actions, using the recorded pose or the task seed when no pose is available. Repeating a placement under another start index counts once. |
+
+The report also flags unfinished episodes and missing evidence. Incomplete logs can give a lower bound on issued actions. A Dev suite records the actual action limit in `suite-summary.json`. Each policy invocation gets a single-trial view of the robot, an empty history, a read-only policy and fresh writable storage. Only the evaluator retains the complete trial sequence.
 
 ### Local Codex with remote physics
 
@@ -149,10 +164,10 @@ Use `--harness codex-local` to let `codex exec` write and test the folding polic
 uv run --locked python scripts/autoresearch.py --dry-run \
   --harness codex-local --run-dir results/my-codex-run \
   --train-split splits/train.json --dev-split splits/dev.json \
-  --episodes 48 --budget 600 --max-rounds 1
+  --episodes 48 --train-budget 600 --dev-budget 600 --max-rounds 1
 ```
 
-Removing `--dry-run` submits paid GPU jobs and consumes Codex allowance. API dollar caps do not limit this mode. Omit `--env-file` and `--harness-cmd`. For a local readiness check with 500 demonstrations, run `uv run --locked python scripts/e011.py`. See the [E011 guide](experiments/E011-codex-local.md) for the separate smoke test, logs and quota recovery.
+Removing `--dry-run` submits paid GPU jobs and consumes Codex allowance. A Codex round has 142 researcher minutes shared across all attempts, including resumes. Only the local Codex process time counts, rounded up to whole seconds per attempt. Setup, offline pauses between attempts, result transfer and Dev scoring are excluded. API dollar caps do not limit this mode. Omit `--env-file` and `--harness-cmd`. For a local readiness check with 500 demonstrations, run `uv run --locked python scripts/e011.py`. See the [E011 guide](experiments/E011-codex-local.md) for the separate smoke test, logs and quota recovery.
 
 **Access and persistence.** Local shell commands run in temporary scratch space with network access disabled. They can read the Python runtime, project virtual environment, minimal system files and downloaded snapshots. A separate trusted [MCP adapter](foldkit/local_tools.py) handles SSH without forwarding the SSH agent. It exposes four tools to Codex.
 

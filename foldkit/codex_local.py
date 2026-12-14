@@ -1,5 +1,6 @@
 """Run the subscription-authenticated researcher locally. No SkyPilot imports or credentials."""
 import json
+import math
 import os
 from pathlib import Path
 import shutil
@@ -60,6 +61,9 @@ def command(cluster, tag, workspace, model, effort):
     python = ROOT / ".venv/bin/python"
     reads = [workspace.parent / "snapshots", python.parent.parent, python.resolve().parent.parent]
     rules = ', '.join(json.dumps(str(p))+'="read"' for p in reads)
+    # Only the fixed Train adapter can use these four tools without an interactive prompt.
+    allowed = ["practice", "image", "download", "upload"]
+    approvals = ", ".join(name+'={approval_mode="approve"}' for name in allowed)
     settings = [
         'forced_login_method="chatgpt"', 'approval_policy="never"', 'web_search="disabled"',
         'default_permissions="research"',
@@ -69,6 +73,7 @@ def command(cluster, tag, workspace, model, effort):
         'shell_environment_policy.set={PATH='+json.dumps(f"{python.parent}:/usr/bin:/bin")+
         ',HOME='+json.dumps(str(workspace))+',TMPDIR='+json.dumps(str(workspace / "scratch"))+'}',
         'mcp_servers.fold={command='+json.dumps(sys.executable)+',args='+json.dumps(args)+
+        ',enabled_tools='+json.dumps(allowed)+',tools={'+approvals+'}'+
         ',env_vars=["SSH_AUTH_SOCK"],required=true,tool_timeout_sec=660}',
         'model_reasoning_effort='+json.dumps(effort),
     ]
@@ -78,15 +83,44 @@ def command(cluster, tag, workspace, model, effort):
             *(part for setting in settings for part in ("-c", setting)), "-"]
 
 
-def signal_job(cluster, tag, action):
+def smoke_failure(log, episodes):
+    """A completed CLI turn can still mean every tool was denied."""
+    succeeded = set()
+    for line in log.read_text().splitlines():
+        event = json.loads(line)
+        item = event.get("item") or {}
+        if (event.get("type") == "item.completed" and item.get("server") == "fold"
+                and item.get("status") == "completed" and not item.get("error")
+                and item.get("result") and not item["result"].get("isError")):
+            succeeded.add(item.get("tool"))
+    missing = {"practice", "image"} - succeeded
+    if missing:
+        return "Smoke test missing successful calls to " + ", ".join(sorted(missing))
+    if not any(json.loads(line).get("targets_issued", 0) > 0 for line in episodes.read_text().splitlines()):
+        return "Smoke test issued no robot actions"
+    return None
+
+
+def signal_job(cluster, tag, action, timeout=15):
     try:
         return subprocess.run(ssh(cluster, tag, action), stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
-                              stderr=subprocess.DEVNULL, timeout=15).returncode == 0
+                              stderr=subprocess.DEVNULL, timeout=timeout).returncode == 0
     except (OSError, subprocess.TimeoutExpired):
         return False
 
 
-def drive(cluster, tag, model, effort, stopped, logs, *, seconds=WALL_SECONDS):
+def _save_timing(receipt, logs, seconds):
+    """Record active time on the Mac even if the VM or result transfer fails."""
+    if receipt is not None:
+        if seconds is None:
+            # Reserve once. Concurrent launches must not replace the first attempt.
+            receipt.touch(exist_ok=False)
+        tmp = receipt.with_suffix(".tmp")
+        tmp.write_text(json.dumps({"results": str(logs.parent.resolve()), "research_seconds": seconds}))
+        tmp.replace(receipt)
+
+
+def drive(cluster, tag, model, effort, stopped, logs, *, seconds=WALL_SECONDS, smoke=False, receipt=None):
     """Wait for the job-specific preflight, then maintain the remote lease while Codex runs."""
     logs.mkdir(parents=True, exist_ok=True)
     try:
@@ -111,22 +145,29 @@ def drive(cluster, tag, model, effort, stopped, logs, *, seconds=WALL_SECONDS):
                 raise RuntimeError("Practice tools unavailable: " + probe["content"][0]["text"])
             print("Connected to Train. Starting local Codex. Events:", logs / "codex.jsonl", flush=True)
             shutil.copytree(ROOT / "foldkit", workspace / "foldkit",
-                            ignore=shutil.ignore_patterns("__pycache__", "bridge.py", "eval_suite.py",
+                            ignore=shutil.ignore_patterns("__pycache__", "bridge.py", "eval_suite.py", "train_accounting.py",
                                                          "work_guard.py", "codex_local.py", "local_tools.py"))
             cmd = command(cluster, tag, workspace, model, effort)
             prompt = PROMPT
-            if seconds < WALL_SECONDS:
+            if smoke:
                 prompt += ("\nThis is a four-episode connectivity smoke test only. Use a camera image, "
                            "exercise a short Train trial, inspect a recording, and finish within 15 minutes. "
                            "There is no Dev evaluation.")
+            else:
+                prompt += f"\nAt most {seconds} seconds of researcher time remain in this round."
             log = logs / "codex.jsonl"
             err = logs / "codex.stderr"
             failure = None
-            deadline = time.monotonic()+seconds
             with log.open("w") as out, err.open("w") as errors:
-                proc = subprocess.Popen(cmd, cwd=workspace, env=clean_env(), stdin=subprocess.PIPE,
-                                        stdout=out, stderr=errors, text=True, start_new_session=True)
+                # Reserve this attempt before starting the clock. A hard kill must
+                # leave a visible unresolved attempt, never a fresh allowance.
+                _save_timing(receipt, logs, None)
+                proc = None
+                started = time.monotonic()
+                deadline = started + seconds
                 try:
+                    proc = subprocess.Popen(cmd, cwd=workspace, env=clean_env(), stdin=subprocess.PIPE,
+                                            stdout=out, stderr=errors, text=True, start_new_session=True)
                     proc.stdin.write(prompt)
                     proc.stdin.close()
                     last_seen = time.monotonic()
@@ -137,19 +178,24 @@ def drive(cluster, tag, model, effort, stopped, logs, *, seconds=WALL_SECONDS):
                         try:
                             proc.wait(timeout=min(15, max(.01, deadline-time.monotonic())))
                         except subprocess.TimeoutExpired:
-                            if signal_job(cluster, tag, "pulse"):
+                            remaining = deadline - time.monotonic()
+                            if remaining <= 0:
+                                continue
+                            if signal_job(cluster, tag, "pulse", timeout=min(15, remaining)):
                                 last_seen = time.monotonic()
                             if time.monotonic()-last_seen > 75:
                                 failure = "lost SSH heartbeat"
                                 break
                 finally:
-                    if proc.poll() is None:
+                    elapsed = min(seconds, math.ceil(time.monotonic() - started)) if proc else 0
+                    if proc is not None and proc.poll() is None:
                         os.killpg(proc.pid, signal.SIGTERM)
                         try:
                             proc.wait(timeout=5)
                         except subprocess.TimeoutExpired:
                             os.killpg(proc.pid, signal.SIGKILL)
                             proc.wait()
+                    _save_timing(receipt, logs, elapsed)
             output = log.read_text(errors="replace")
             parsed = parse_codex_output(output, err.read_text(errors="replace"), proc.returncode, model)
             parsed.usage.pop("total_cost_usd", None)
@@ -159,7 +205,7 @@ def drive(cluster, tag, model, effort, stopped, logs, *, seconds=WALL_SECONDS):
                 failure = failure or "missing completed Codex turn"
             print("Codex session:", failure or "completed", parsed.usage, flush=True)
             result = dict(harness="codex-local", status="error" if failure else "completed",
-                          usage=parsed.usage, text=parsed.text, billing="chatgpt")
+                          usage=parsed.usage, text=parsed.text, billing="chatgpt", research_seconds=elapsed)
             if failure:
                 result["fatal_error"] = failure
             return result

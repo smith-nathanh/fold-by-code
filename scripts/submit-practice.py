@@ -23,6 +23,7 @@ from foldkit.harnesses import (
     default_model_for_harness,
     validate_harness_model_pair,
 )
+from foldkit.train_accounting import summarize_practice
 
 CLUSTER = "laundry-practice"
 RHO_AGENT_REPO = "https://github.com/smith-nathanh/rho-agent.git"
@@ -92,7 +93,7 @@ def main():
     parser.add_argument("--episodes", type=int, default=None,
                         help="total episodes (defaults to 32 for --train-split, len(--starts)/len(--seeds), 1 for --eval-agent, else 4)")
     parser.add_argument("--budget", type=int, default=None,
-                        help="action budget per episode (defaults to 600 for eval modes, else 1500)")
+                        help="action budget for this job only (defaults to 600 for Train or eval, else 1500)")
     parser.add_argument("--max-attempts-per-start", type=int, default=3,
                         help="max attempts on one start before advancing when --starts is used")
     parser.add_argument("--harness", default="rho-agent",
@@ -115,6 +116,8 @@ def main():
                         help="optional local rho-agent git checkout to archive instead of installing from GitHub")
     parser.add_argument("--max-cost", type=float, default=8, help="model spend cap in USD")
     parser.add_argument("--local-smoke", action="store_true", help="short codex-local integration check")
+    parser.add_argument("--local-seconds", type=int, help="remaining codex-local research time this round")
+    parser.add_argument("--local-receipt", type=Path, help=argparse.SUPPRESS)
     parser.add_argument("--experience", type=Path, action="append", default=[],
                         help="prior Train experience/ directory (repeatable)")
     parser.add_argument("--dev-frames", type=Path, help="anonymized Dev contact sheets for practice")
@@ -122,11 +125,19 @@ def main():
     local = args.harness == "codex-local"
     if args.local_smoke and (not local or args.episodes != 4 or args.prior_work):
         parser.error("--local-smoke requires four codex-local episodes from scratch")
+    if (args.local_seconds is not None or args.local_receipt) and (not local or args.local_smoke):
+        parser.error("round timing arguments require regular codex-local practice")
     if local:
         if (not args.train_split or args.eval_agent or args.eval_module or args.eval_suite
                 or args.debug_session or args.replay_demos or args.consolidate or args.harness_cmd):
             parser.error("codex-local supports Train practice only, without consolidation")
         from foldkit import codex_local
+        if args.local_seconds is None:
+            args.local_seconds = 900 if args.local_smoke else codex_local.WALL_SECONDS
+        if not 0 < args.local_seconds <= codex_local.WALL_SECONDS:
+            parser.error(f"--local-seconds must be in 1..{codex_local.WALL_SECONDS}")
+        if args.local_receipt and args.local_receipt.exists():
+            parser.error("a previous attempt already recorded research time at this path")
         codex_local.preflight()
     if (args.experience or args.dev_frames) and (not args.train_split or args.eval_agent or
             args.eval_module or args.eval_suite or args.debug_session or args.replay_demos):
@@ -155,6 +166,8 @@ def main():
             args.episodes = 4
     if args.budget is None:
         args.budget = 600 if (args.eval_module or args.eval_suite or args.eval_agent or args.train_split) else 1500
+    if args.budget <= 0:
+        parser.error("--budget must be positive")
     if any(len(pose) != 6 for pose in poses):
         parser.error("every start is six numbers")
     if args.prior_work and not args.prior_work.is_dir():
@@ -254,7 +267,7 @@ def main():
                           "LAUNDRY_EPISODES": str(args.episodes),
                           "LAUNDRY_MAX_ATTEMPTS_PER_START": str(args.max_attempts_per_start),
                           "LAUNDRY_HARNESS": args.harness,
-                          "LAUNDRY_LOCAL_SECONDS": "900" if args.local_smoke else "8520",
+                          **({"LAUNDRY_LOCAL_SECONDS": str(args.local_seconds)} if local else {}),
                           "LAUNDRY_HARNESS_CMD": args.harness_cmd,
                           "LAUNDRY_MODEL": args.model,
                           "LAUNDRY_REASONING_EFFORT": args.reasoning_effort,
@@ -291,7 +304,7 @@ def main():
             with ThreadPoolExecutor(max_workers=1) as pool:
                 future = pool.submit(codex_local.drive, CLUSTER, run_tag, args.model,
                                      args.reasoning_effort, stopped, dest / "local",
-                                     seconds=900 if args.local_smoke else codex_local.WALL_SECONDS)
+                                     seconds=args.local_seconds, smoke=args.local_smoke, receipt=args.local_receipt)
                 try:
                     code = sky.tail_logs(CLUSTER, job, follow=True)
                 finally:
@@ -299,7 +312,11 @@ def main():
                     try:
                         local_result = future.result()
                     except Exception as error:
+                        elapsed = 0
+                        if args.local_receipt and args.local_receipt.is_file():
+                            elapsed = json.loads(args.local_receipt.read_text())["research_seconds"]
                         local_result = dict(harness="codex-local", status="error", usage={},
+                                            research_seconds=elapsed,
                                             fatal_error=f"Local driver failed: {error}")
         else:
             code = sky.tail_logs(CLUSTER, job, follow=True)
@@ -318,9 +335,18 @@ def main():
             status = practice / "local-status"
             if code != 0 or not status.is_file() or status.read_text().strip() != "completed":
                 local_result.update(status="error", fatal_error="remote practice interrupted")
+            elif args.local_smoke and not local_result.get("fatal_error"):
+                failure = codex_local.smoke_failure(dest / "local/codex.jsonl", practice / "episode.jsonl")
+                if failure:
+                    local_result.update(status="error", fatal_error=failure)
             (practice / "agent-result.json").write_text(json.dumps(local_result, indent=2))
         if res.returncode == 0:
             print("Results copied to", dest, flush=True)
+            if args.train_split:
+                for session in dest.glob("practice-*"):
+                    counts = summarize_practice([session])
+                    (session / "train-summary.json").write_text(json.dumps(counts, indent=2))
+                    print("Train session:", counts, flush=True)
         elif code == 0:
             raise SystemExit(f"Failed to rsync results from {run_tag} (exit code {res.returncode})")
         else:

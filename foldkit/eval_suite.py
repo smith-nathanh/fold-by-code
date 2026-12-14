@@ -20,9 +20,11 @@ from collections import defaultdict, OrderedDict
 import json
 import os
 from pathlib import Path
+import shutil
 import signal
 import statistics
 import subprocess
+import tempfile
 from threading import Thread
 import time
 
@@ -358,38 +360,76 @@ def render_dev_report(summary: dict, previous: dict | None = None) -> str:
     return "\n".join(lines).rstrip() + "\n"
 
 
+def _actor_command(actor_python: Path, workspace: Path, actor_user: str, url: str,
+                   timeout: int) -> list[str]:
+    """Create a new Linux mount, IPC and PID namespace for *each* policy invocation.
+
+    Only expose the runtime and the staged read-only checkout. Binding the host
+    root would also expose old Train and evaluation jobs owned by the same UID.
+    Keep the bridge reachable via loopback. The launcher restricts actor ports.
+    """
+    # uv installs the base interpreter alongside the venv. Preserve its absolute
+    # location for interpreter symlinks without mounting the rest of /var/tmp.
+    venv = actor_python.absolute().parent.parent
+    runtime = workspace.absolute().parent / "python"
+    home = f"/home/{actor_user}"
+    return [
+        "sudo", "-n", "-u", actor_user, "-H", "env", "-i", "-C", "/",
+        f"HOME={home}", f"USER={actor_user}", "TMPDIR=/tmp", f"LAUNDRY_URL={url}",
+        "OPENBLAS_NUM_THREADS=1", f"PATH={venv}/bin:/usr/bin:/bin",
+        "timeout", "-k", "10", str(timeout),
+        "bwrap", "--die-with-parent", "--new-session", "--unshare-ipc", "--unshare-pid",
+        "--proc", "/proc", "--dev", "/dev",
+        "--ro-bind", "/usr", "/usr", "--ro-bind", "/lib", "/lib",
+        "--ro-bind-try", "/lib64", "/lib64", "--ro-bind", "/bin", "/bin",
+        "--ro-bind-try", "/etc/ld.so.cache", "/etc/ld.so.cache",
+        "--tmpfs", "/tmp", "--tmpfs", "/var/tmp", "--tmpfs", home,
+        "--ro-bind", str(venv), str(venv), "--ro-bind", str(runtime), str(runtime),
+        "--ro-bind", str(workspace.absolute()), "/workspace",
+        "--tmpfs", "/workspace/scratch", "--chdir", "/workspace",
+        str(actor_python.absolute()), "-B",
+    ]
+
+
 def _run_module_cmd(actor_python: Path, workspace: Path, module: str, url: str,
                     actor_user: str | None, timeout: int = 450) -> tuple[int, str, str, str | None]:
-    """Run ``python -m <module>`` with a timeout that cleanly kills child processes.
-
-    When running under ``sudo -u <actor_user>``, ``timeout -k 10`` runs *inside*
-    the target user so it can signal Python directly (avoiding EPERM from
-    trying to SIGKILL setuid-root ``sudo``).
-    """
-    env_pairs = [
-        f"LAUNDRY_URL={url}",
-        "OPENBLAS_NUM_THREADS=1",
-        f"PATH={actor_python.parent}:/usr/bin:/bin",
-    ]
+    """Execute a single trial. The production launcher always supplies actor_user."""
     if actor_user:
-        cmd = [
-            "sudo", "-u", actor_user, "-H", "env", "-i", "-C", str(workspace),
-            f"HOME=/home/{actor_user}", f"USER={actor_user}", *env_pairs,
-            "timeout", "-k", "10", str(timeout),
-            str(actor_python), "-m", module,
-        ]
-        proc = subprocess.run(cmd, capture_output=True, text=True)
+        cmd = _actor_command(actor_python, workspace, actor_user, url, timeout)
+        proc = subprocess.run([*cmd, "-m", module], stdin=subprocess.DEVNULL, capture_output=True, text=True)
         err = f"module timed out after {timeout}s" if proc.returncode == 124 else None
         return proc.returncode, _clip(proc.stdout), _clip(proc.stderr), err
-    env = dict(os.environ, LAUNDRY_URL=url, OPENBLAS_NUM_THREADS="1")
-    try:
-        proc = subprocess.run(
-            [str(actor_python), "-m", module],
-            cwd=str(workspace), env=env, capture_output=True, text=True, timeout=timeout,
-        )
-        return proc.returncode, _clip(proc.stdout), _clip(proc.stderr), None
-    except subprocess.TimeoutExpired as exc:
-        return -1, "", "", f"module timed out after {exc.timeout}s"
+    # Trusted local fixtures only. Give each invocation disposable state even on
+    # machines without Linux namespaces. Never fall back here on a sandbox error.
+    with tempfile.TemporaryDirectory(prefix="eval-trial-") as tmp:
+        root = Path(tmp)
+        trial = root / "workspace"
+
+        def skip_private(folder, names):
+            path = Path(folder)
+            skipped = {".git", "__pycache__"}
+            if path == workspace:
+                skipped.add("scratch")
+            if path == workspace / "work":
+                skipped.add("logs")
+            if any((path / name).is_symlink() for name in set(names) - skipped):
+                raise ValueError("evaluation workspace cannot contain symbolic links")
+            return skipped
+
+        shutil.copytree(workspace, trial, ignore=skip_private)
+        (trial / "scratch").mkdir()
+        (root / "home").mkdir()
+        (root / "tmp").mkdir()
+        env = dict(PATH=os.defpath, HOME=str(root / "home"), TMPDIR=str(root / "tmp"),
+                   LAUNDRY_URL=url, OPENBLAS_NUM_THREADS="1")
+        try:
+            proc = subprocess.run(
+                [str(actor_python.absolute()), "-B", "-m", module], stdin=subprocess.DEVNULL,
+                cwd=trial, env=env, capture_output=True, text=True, timeout=timeout,
+            )
+            return proc.returncode, _clip(proc.stdout), _clip(proc.stderr), None
+        except subprocess.TimeoutExpired as exc:
+            return -1, "", "", f"module timed out after {exc.timeout}s"
 
 
 def run_task_batch(tasks: list[dict], *,
@@ -620,7 +660,7 @@ def main():
 
     def checkpoint(error=None):
         progress = summarize_suite(all_episodes, args.module, suite_name)
-        progress.update(status="incomplete", scheduled=len(ordered_tasks))
+        progress.update(status="incomplete", scheduled=len(ordered_tasks), action_budget=args.budget)
         if error is not None:
             progress["error"] = str(error)
         write_json(progress_file, progress)
@@ -635,6 +675,19 @@ def main():
         flush=True,
     )
     checkpoint()
+    if args.actor_user:
+        # A missing mount or broken runtime is an infrastructure failure. Catch
+        # it before launching Isaac or recording an entire suite of false misses.
+        cmd = _actor_command(args.actor_python, args.workspace, args.actor_user, "", 30)
+        probe = """
+import numpy, PIL, foldkit, os
+from pathlib import Path
+for parent in [Path('scratch'), Path.home(), Path('/tmp'), Path('/var/tmp')]:
+    (parent / 'eval-probe').touch(exist_ok=False)
+if not Path('work').is_dir() or not os.statvfs('work').f_flag & os.ST_RDONLY:
+    raise RuntimeError("evaluation policy must be mounted read-only")
+"""
+        subprocess.run([*cmd, "-c", probe], stdin=subprocess.DEVNULL, check=True)
     options = dict(module=args.module, budget=args.budget, actor_python=args.actor_python,
                    workspace=args.workspace, actor_user=args.actor_user, port=args.port,
                    module_timeout=args.module_timeout, max_restarts=args.max_restarts,
@@ -653,6 +706,7 @@ def main():
         raise SystemExit(f"Suite incomplete ({len(all_episodes)}/{len(ordered_tasks)}): {exc}") from exc
 
     summary = summarize_suite(all_episodes, args.module, suite_name)
+    summary["action_budget"] = args.budget
     (args.output / "dev-report.md").write_text(render_dev_report(summary))
     (args.output / "dev-output.md").write_text(render_dev_output(summary, args.output / "DEV_FRAMES"))
     write_json(summary_file, summary)

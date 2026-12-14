@@ -269,11 +269,17 @@ class LoopTest(unittest.TestCase):
             self.assertIn("paused before Dev", failed.stderr)
             state = json.loads((tmp/"run/state.json").read_text())
             self.assertEqual(state["local_episodes_used"], 1)
+            blocked = self.run_loop(tmp, *args, "--train-budget", "1200", check=False)
+            self.assertIn("original --train-budget", blocked.stderr)
             self.assertEqual(len(self.calls(tmp)), 1)
             self.run_loop(tmp, *args)
             start, resume, dev = self.calls(tmp)
             self.assertNotIn("--prior-work", start)
             self.assertNotIn("--max-cost", start)
+            self.assertEqual(start[start.index("--local-seconds")+1], "8520")
+            self.assertEqual(resume[resume.index("--local-seconds")+1], "8395")
+            self.assertNotIn("--local-smoke", resume)
+            self.assertNotIn("--local-seconds", dev)
             self.assertEqual(resume[resume.index("--episodes")+1], "47")
             self.assertEqual(resume[resume.index("--seed-base")+1], "101")
             self.assertEqual(resume[resume.index("--prior-work")+1], state["local_checkpoint"]+"/work")
@@ -284,6 +290,57 @@ class LoopTest(unittest.TestCase):
             self.assertEqual(state["completed_rounds"], 1)
             self.assertEqual(len(state["local_runs"]), 2)
             self.assertNotIn("local_checkpoint", state)
+            usage = json.loads((tmp/"run/round-01-train.json").read_text())
+            self.assertEqual(usage, state["history"][0]["train"])
+            self.assertEqual((usage["research_seconds"], usage["research_seconds_left"]), (250, 8270))
+            self.assertEqual((usage["physical_attempts"], usage["unique_placements"]), (2, 1))
+
+    def test_separate_train_dev_budgets_and_legacy_alias(self):
+        for option, dev_budget in [("--train-budget", ["--dev-budget", "500"]), ("--budget", [])]:
+            with self.subTest(option=option), TemporaryDirectory() as raw:
+                tmp = Path(raw)
+                self.run_loop(tmp, "--max-rounds", "1", option, "900", *dev_budget)
+                train, dev = self.calls(tmp)
+                self.assertEqual(train[train.index("--budget")+1], "900")
+                self.assertEqual(dev[dev.index("--budget")+1], "500" if dev_budget else "600")
+                state = json.loads((tmp/"run/state.json").read_text())
+                self.assertEqual(state["history"][0]["train"]["action_budget"], 900)
+
+    def test_local_exhaustion_prevents_more_practice_but_allows_pending_dev(self):
+        args = ["--max-rounds", "1", "--harness", "codex-local"]
+        with TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            self.run_loop(tmp, *args, env={"FAKE_FATAL": "1", "FAKE_SECONDS": "8520"}, check=False)
+            blocked = self.run_loop(tmp, *args, check=False)
+            self.assertIn("No researcher time remains", blocked.stderr)
+            self.assertEqual(len(self.calls(tmp)), 1)
+        with TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            self.run_loop(tmp, *args, env={"FAKE_FAIL_EVAL": "1", "FAKE_SECONDS": "8520"}, check=False)
+            blocked = self.run_loop(tmp, *args, "--dev-budget", "1200", check=False)
+            self.assertIn("original --dev-budget", blocked.stderr)
+            self.run_loop(tmp, *args, "--max-rounds", "2")
+            start, failed_dev, retried_dev, new_round, _ = self.calls(tmp)
+            self.assertEqual(failed_dev, retried_dev)
+            for call in (start, new_round):
+                self.assertEqual(call[call.index("--local-seconds")+1], "8520")
+
+    def test_local_interruption_before_ledger_update(self):
+        with TemporaryDirectory() as raw:
+            tmp = Path(raw)
+            args = ["--max-rounds", "1", "--harness", "codex-local"]
+            self.run_loop(tmp, *args, env={"FAKE_FATAL": "1"}, check=False)
+            # Simulate the parent being killed while the submitter finished.
+            state = tmp / "run/state.json"
+            state.write_text(json.dumps(dict(history=[], completed_rounds=0, started=True, total_cost_usd=0)))
+            recovered = self.run_loop(tmp, *args, check=False)
+            self.assertIn("Recovering previously submitted practice", recovered.stdout)
+            self.assertEqual(len(self.calls(tmp)), 1)
+            receipt = tmp / "run/round-01-attempt-02-time.json"
+            receipt.write_text(json.dumps(dict(research_seconds=None, results=str(tmp/"incomplete"))))
+            blocked = self.run_loop(tmp, *args, check=False)
+            self.assertIn("Unresolved local session", blocked.stderr)
+            self.assertEqual(len(self.calls(tmp)), 1)
 
     def test_archives_sent_only_to_practice(self):
         with TemporaryDirectory() as raw:

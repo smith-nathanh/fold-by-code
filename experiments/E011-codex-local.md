@@ -6,8 +6,8 @@
 
 - Start with an empty remote `work/` Git repository. No E010 policy, logs, fixtures, Dev feedback or practice archives enter the first session.
 - Use the local Codex CLI's default model with medium reasoning and the Mac's existing ChatGPT login. Record local JSONL events and reported token usage. API dollar estimates do not measure subscription usage. Check account limits separately.
-- Allow one round of 48 practice episodes, up to three attempts per start, 600 actions per episode, 20 Train garments and 500 organizer demos. The local researcher has up to 142 minutes per invocation.
-- Score only a guard-verified policy with the independent frozen verifier on 32 Dev starts. Test stays sealed. Further rounds require an explicit new launch plan.
+- Allow one round of 48 practice episodes, up to three attempts per start index, 600 actions per episode, 20 Train garments and 500 organizer demos. The local researcher has 142 minutes total across all invocations in this round.
+- Score only a guard-verified policy with the independent frozen verifier on 32 Dev starts. Each trial gets its own 600-action allowance and fresh writable storage. Test stays sealed. Further rounds require an explicit new launch plan.
 
 ## Operator commands
 
@@ -40,4 +40,8 @@ The Mac runs `codex exec` with user config and rules ignored, a restricted local
 
 The local driver signals completion on exit. The remote job also ends practice after 120 seconds without a heartbeat or 180 seconds without attachment, then runs handover and cleanup. The launcher requests five-minute idle autostop for practice. Setup, lift check, cleanup, transfer and Dev time are additional. Autostop is not an immediate power-off guarantee.
 
-The round ledger is `results/e011-codex-local/state.json`. On a quota error with successful result retrieval, the loop skips Dev and saves the last guard-certified checkpoint, Train archive paths, usage and allocated slot count. Rerun the same full launch command after quota resets to use the remaining slots in a fresh session. If no checkpoint passed the guard, only earlier verified work can carry forward. An interruption after all slots were allocated needs an explicit decision about extending the budget. A failed Dev job can resume without repeating practice. A lost Mac or failed rsync can require manual retrieval of the remote job's results before restarting. Check the ledger and GPU status first.
+The round ledger is `results/e011-codex-local/state.json`. Check `round-01-train.json` for remaining researcher seconds and counts of attempts, observation-only resets and unique placements. Both resets and attempts use episode slots.
+
+On a quota error with successful result retrieval, the loop skips Dev and saves the last guard-certified checkpoint, Train archive paths, usage, elapsed researcher time and allocated slot count. Rerun the full launch command after quota resets. Practice resumes only if both time and slots remain. A pending Dev job can resume without repeating practice, even at zero remaining researcher time.
+
+The Mac writes `round-01-attempt-NN-time.json` before starting Codex and records elapsed seconds on exit. If the loop was interrupted after results arrived, it can recover the matching session on restart. If timing or results are incomplete, check the job and recover the records before resubmitting. A missing time measurement must be reconciled before the round can continue.

@@ -42,6 +42,7 @@ from foldkit.autoresearch import (
 )
 from foldkit.eval_suite import CATEGORIES, render_dev_output, render_dev_report
 from foldkit.harnesses import SUPPORTED_HARNESSES, default_model_for_harness, validate_harness_model_pair
+from foldkit.train_accounting import summarize_practice
 
 
 def _run_submit(sky_python: Path, args: list[str], dry_run: bool) -> Path | None:
@@ -109,6 +110,28 @@ def _summary_of(entry: dict) -> dict:
     return json.loads(Path(entry["summary_file"]).read_text())
 
 
+def _research_seconds(runs):
+    elapsed = [r.get("research_seconds") for r in runs]
+    if any(type(s) is not int or s < 0 for s in elapsed):
+        raise SystemExit("Missing or invalid Codex timing. Reconcile research_seconds in local_runs before resuming.")
+    return sum(elapsed)
+
+
+def _recover_practice(receipt):
+    """The child may finish while the loop is interrupted, before state.json is updated."""
+    try:
+        record = json.loads(receipt.read_text())
+        dest = Path(record["results"])
+    except (json.JSONDecodeError, KeyError, TypeError):
+        raise SystemExit(f"Incomplete local timing record in {receipt}. Check the existing job before resuming.")
+    files = list(dest.glob("practice-*/agent-result.json"))
+    if record.get("research_seconds") is None or len(files) != 1:
+        raise SystemExit(f"Unresolved local session in {receipt}. Check the job and recover its results in {dest} "
+                         "before resuming. No new practice was submitted.")
+    print("Recovering previously submitted practice from", dest, flush=True)
+    return dest
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--run-dir", type=Path, required=True,
@@ -131,7 +154,10 @@ def main():
     parser.add_argument("--harness-cmd", default="")
     parser.add_argument("--model", default=None)
     parser.add_argument("--reasoning-effort", default="medium", choices=["low", "medium", "high"])
-    parser.add_argument("--budget", type=int, default=600)
+    parser.add_argument("--train-budget", "--budget", type=int, default=600,
+                        help="actions per Train episode (default 600). --budget is a Train-only alias.")
+    parser.add_argument("--dev-budget", type=int, default=600,
+                        help="actions per frozen Dev trial, independent of Train (default 600)")
     parser.add_argument("--episodes", type=int, default=32, help="practice starts per session")
     parser.add_argument("--max-attempts-per-start", type=int, default=3)
     parser.add_argument("--max-cost-per-round", type=float, default=15.0)
@@ -144,9 +170,11 @@ def main():
     parser.add_argument("--dry-run", action="store_true",
                         help="print planned commands without launching SkyPilot jobs")
     args = parser.parse_args()
+    if min(args.train_budget, args.dev_budget) <= 0:
+        parser.error("Train and Dev action budgets must be positive")
     local = args.harness == "codex-local"
     if local:
-        from foldkit.codex_local import checkpoint, used_episodes
+        from foldkit.codex_local import WALL_SECONDS, checkpoint, used_episodes
         if args.harness_cmd or args.env_file:
             parser.error("codex-local uses the Mac's ChatGPT login, without --env-file or --harness-cmd")
     if args.model is None:
@@ -189,14 +217,17 @@ def main():
 
     def dev_eval(work: Path) -> dict:
         if args.dry_run:
-            raise SystemExit("[dry-run] Would resume Dev verification only.")
+            raise SystemExit(f"[dry-run] Would resume Dev verification only ({args.dev_budget} actions per trial).")
         res = _run_submit(args.sky_python, [
             "--prior-work", str(work),
             "--eval-suite", str(args.dev_split),
             "--eval-module", args.eval_module,
-            "--budget", str(args.budget),
+            "--budget", str(args.dev_budget),
         ], dry_run=False)
-        return json.loads((_latest_subdir(res, "suite-") / "suite-summary.json").read_text())
+        summary = json.loads((_latest_subdir(res, "suite-") / "suite-summary.json").read_text())
+        if summary.get("action_budget", args.dev_budget) != args.dev_budget:
+            raise SystemExit("Dev reported a different action budget. Check the suite before recording this score.")
+        return summary
 
     def record(round_num: int, work: Path, summary: dict, cost: float, label: str, note: str,
                interruption: str | None = None):
@@ -207,6 +238,8 @@ def main():
         if interruption:
             entry["practice_interruption"] = interruption
             note += f". Practice interrupted. {interruption}"
+        if round_num:
+            entry["train"] = state["pending_eval"]["train"]
         state["history"].append(entry)
         _record_row(tsv_path, round_num, args.model if round_num else "baseline", (args.only or "all") if round_num else "-",
                     "train_pool" if round_num else "-", summary, cost, label, note)
@@ -229,7 +262,7 @@ def main():
                 summary = json.loads(args.initial_summary.read_text())
                 note = f"starting library, score from {args.initial_summary}"
             elif args.dry_run:
-                print("[dry-run] Would first score --initial-work on the Dev suite.")
+                print(f"[dry-run] Would first score --initial-work on Dev ({args.dev_budget} actions per trial).")
                 return
             else:
                 print("=== Round 0: scoring the starting library on Dev ===", flush=True)
@@ -245,7 +278,12 @@ def main():
               flush=True)
 
     for round_idx in range(state["completed_rounds"] + 1, args.max_rounds + 1):
+        attempts = [r for r in state.get("local_runs", []) if r["round"] == round_idx]
+        if attempts and not local:
+            parser.error("resume this interrupted codex-local round with --harness codex-local")
         pending = state.get("pending_eval")
+        if local and pending and not Path(pending["practice_dir"]).is_dir():
+            raise SystemExit("Pending Dev checkpoint is missing. Recover it before resuming.")
         if pending and pending.get("round") == round_idx and Path(pending["practice_dir"]).is_dir():
             failure = actor_failure(Path(pending["practice_dir"]))
             if failure:
@@ -300,7 +338,16 @@ def main():
             if episodes <= 0:
                 raise SystemExit("No practice slots remain for this interrupted round. Increase --episodes to extend it.")
             seed_base = 100 + ((round_idx - 1) * 100 + consumed) % 800
-            limit = f"ChatGPT allowance, {episodes} episodes" if local else f"cap=${cap:.2f}"
+            if local:
+                if any(r.get("train_budget", args.train_budget) != args.train_budget for r in attempts):
+                    parser.error("resume this round with its original --train-budget")
+                remaining = WALL_SECONDS - _research_seconds(attempts)
+                if remaining <= 0:
+                    raise SystemExit("No researcher time remains for this round. No new practice was submitted.")
+                receipt = run_dir / f"round-{round_idx:02d}-attempt-{len(attempts)+1:02d}-time.json"
+                limit = f"ChatGPT allowance, {episodes} episodes, {remaining}s remaining"
+            else:
+                limit = f"cap=${cap:.2f}"
             print(f"\n=== Round {round_idx}: practice ({args.model}, {args.only or 'all categories'}, "
                   f"{limit}, seed_base={seed_base}) ===", flush=True)
             submit_args = [
@@ -308,12 +355,14 @@ def main():
                 "--seed-base", str(seed_base),
                 "--episodes", str(episodes),
                 "--max-attempts-per-start", str(args.max_attempts_per_start),
-                "--budget", str(args.budget),
+                "--budget", str(args.train_budget),
                 "--harness", args.harness,
                 "--model", args.model,
                 "--reasoning-effort", args.reasoning_effort,
             ]
-            if not local:
+            if local:
+                submit_args += ["--local-seconds", str(remaining), "--local-receipt", str(receipt)]
+            else:
                 submit_args += ["--max-cost", f"{cap:.2f}"]
             if report:
                 submit_args += ["--dev-report", str(dev_report_path)]
@@ -339,9 +388,12 @@ def main():
                 submit_args += ["--prior-work", str(current)]
             if args.env_file is not None:
                 submit_args += ["--env-file", str(args.env_file)]
-            practice_res = _run_submit(args.sky_python, submit_args, args.dry_run)
+            if local and receipt.exists():
+                practice_res = _recover_practice(receipt)
+            else:
+                practice_res = _run_submit(args.sky_python, submit_args, args.dry_run)
             if args.dry_run:
-                print("[dry-run] Would next score the session's work/ on Dev and start the next round from it.")
+                print(f"[dry-run] Would next score the session's work/ on Dev ({args.dev_budget} actions per trial).")
                 return
 
             practice_dir = _latest_subdir(practice_res, "practice-")
@@ -351,21 +403,35 @@ def main():
             round_cost = extract_round_cost(practice_dir)
             state["total_cost_usd"] = round(state["total_cost_usd"] + round_cost, 4)
             failure = actor_failure(practice_dir)
+            train = summarize_practice([Path(r["practice_dir"]) for r in attempts] + [practice_dir])
+            train["action_budget"] = args.train_budget
             if local:
                 valid = checkpoint(practice_dir)
                 attempt = json.loads((practice_dir / "agent-result.json").read_text())
+                elapsed = attempt.get("research_seconds")
+                if receipt.exists():
+                    timing = json.loads(receipt.read_text())
+                    if Path(timing["results"]) != practice_res or timing["research_seconds"] != elapsed:
+                        raise SystemExit(f"Local timing and fetched session disagree. Check {receipt}.")
+                total = _research_seconds([*attempts, attempt])
+                if total > WALL_SECONDS:
+                    raise SystemExit("Recorded research time exceeded the round budget. Check the session ledger.")
+                train.update(research_seconds=total, research_seconds_left=WALL_SECONDS-total)
                 state.setdefault("local_runs", []).append(dict(
                     round=round_idx, practice_dir=str(practice_dir), usage=attempt.get("usage", {}),
-                    status=attempt.get("status"), model=args.model))
+                    status=attempt.get("status"), model=args.model, research_seconds=elapsed,
+                    train_budget=args.train_budget))
                 if valid:
                     state["local_checkpoint"] = str(practice_dir)
-                if failure or not valid:
-                    state["local_episodes_used"] = consumed + used_episodes(practice_dir)
-                    state["pending_eval"] = None
-                    save_state()
-                    issue = failure or "no verified work.fold checkpoint"
-                    raise SystemExit(f"Round {round_idx} paused before Dev: {issue}. "
-                                     f"Saved {practice_dir}. Rerun to use remaining episodes.")
+            (run_dir / f"round-{round_idx:02d}-train.json").write_text(json.dumps(train, indent=2))
+            print(f"Round {round_idx} Train:", train, flush=True)
+            if local and (failure or not valid):
+                state["local_episodes_used"] = consumed + used_episodes(practice_dir)
+                state["pending_eval"] = None
+                save_state()
+                issue = failure or "no verified work.fold checkpoint"
+                raise SystemExit(f"Round {round_idx} paused before Dev: {issue}. "
+                                 f"Saved {practice_dir}. {WALL_SECONDS-total}s researcher time left.")
             if failure:
                 # Never score or continue from a session the provider cut off:
                 # record the spend, leave the round open, and stop.
@@ -378,9 +444,14 @@ def main():
             # Saved before the Dev eval so an interrupted eval neither loses the
             # spend nor repeats the practice.
             state["pending_eval"] = {"round": round_idx, "practice_dir": str(practice_dir),
-                                     "round_cost": round_cost}
+                                     "round_cost": round_cost, "train": train, "dev_budget": args.dev_budget}
             save_state()
 
+        pending = state["pending_eval"]
+        if pending.get("dev_budget", args.dev_budget) != args.dev_budget:
+            parser.error("resume pending Dev with its original --dev-budget")
+        if "train" not in pending:
+            pending["train"] = summarize_practice([practice_dir])
         work = practice_dir / "work"
         if local and not checkpoint(practice_dir):
             raise SystemExit("Refusing to evaluate unverified local practice work.")
