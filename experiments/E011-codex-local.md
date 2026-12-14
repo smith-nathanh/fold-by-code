@@ -11,6 +11,8 @@
 
 ## Operator commands
 
+Follow the [local Codex setup](../README.md#local-codex-with-remote-physics) first. E011 also expects `results/demos/practice-demos.json`. To build it, run [extract-demos.py](../scripts/extract-demos.py) in `--pool` mode once per category with the same output file, `splits/train.json` and a final argument of `25` demonstrations per garment.
+
 From the fold-by-code repository, the two checks below are local. They verify the CLI login and expected inputs, and print the plan without running a model, submitting a job or changing experiment state.
 
 ```sh
