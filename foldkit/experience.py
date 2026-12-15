@@ -62,6 +62,13 @@ class Dataset(list):
             meta = json.loads(path.read_text())
             if meta["id"] != path.parent.name:
                 raise ValueError("inconsistent episode ID")
+            # Older downloaded archives predate geometry IDs. Only the
+            # operator has these private start files. Online data is enriched
+            # by the bridge before it reaches the practice workspace.
+            start = path.with_name("start.json")
+            if "geometry_id" not in meta and start.is_file():
+                from .train_variation import geometry_id
+                meta["geometry_id"] = geometry_id(json.loads(start.read_text())["garment"])
             result.append(Episode(meta, read))
         return result
 
@@ -69,12 +76,24 @@ class Dataset(list):
         return Dataset(ep for ep in self if all(ep.meta[k] == v for k, v in fields.items()))
 
     def split(self, by="garment", fraction=0.2, seed=0):
-        key = {"garment": "garment_id", "placement": "placement_id"}[by]
-        ids = sorted({ep.meta[key] for ep in self})
-        if len(ids) < 2 or not 0 < fraction < 1:
-            raise ValueError("need two or more groups and 0 < fraction < 1")
-        random.Random(seed).shuffle(ids)
-        held = set(ids[:max(1, min(len(ids)-1, round(len(ids)*fraction)))])
+        """Hold out complete groups. For geometry, sample within each category."""
+        key = {"garment": "garment_id", "placement": "placement_id", "geometry": "geometry_id"}[by]
+        if not 0 < fraction < 1:
+            raise ValueError("need 0 < fraction < 1")
+        groups = defaultdict(set)
+        for ep in self:
+            category = ep.meta["category"] if by == "geometry" else "all"
+            groups[category].add(ep.meta[key])
+        rng = random.Random(seed)
+        held = set()
+        for category in sorted(groups):
+            ids = sorted(groups[category])
+            if len(ids) < 2:
+                continue  # Keep singleton categories in training.
+            rng.shuffle(ids)
+            held.update(ids[:max(1, min(len(ids)-1, round(len(ids)*fraction)))])
+        if not held:
+            raise ValueError("need two or more groups within at least one category")
         return tuple(Dataset(ep for ep in self if (ep.meta[key] in held) == flag)
                      for flag in (False, True))
 

@@ -10,6 +10,9 @@ if [[ $(git rev-parse HEAD) != "$expected" ]]; then
 fi
 # The top camera renders depth, which the observer forwards to the bridge.
 export LEHOME_DISABLE_KEYBOARD=1
+# Only the bridge may request variation. Don't let ambient augmentation
+# settings change an evaluation, a recorded placement, or a clean demo.
+unset LEHOME_GARMENT_AUGMENTATION LEHOME_AUG_CONFIG
 # Read the task before Isaac constructs its garment RNG. The extra loop iteration
 # lets the bridge record the observation after the last permitted action.
 exec .venv/bin/python - "${1:-}" <<'PYTHON'

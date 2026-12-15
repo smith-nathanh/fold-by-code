@@ -35,6 +35,9 @@ else
 fi
 cp scripts/practice-agent.py "$actor_dir/workspace/run_trial.py"
 cp foldkit/harnesses.py foldkit/finalize.py "$actor_dir/workspace/foldkit/"
+if [[ ${LAUNDRY_PRACTICE_POOL:-0} == 1 && ${LAUNDRY_EVAL_AGENT:-0} != 1 ]]; then
+  cp foldkit/variants.py "$actor_dir/workspace/foldkit/"
+fi
 if [[ ${LAUNDRY_HAS_DEV_REPORT:-0} == 1 && -f dev-report.md ]]; then
   cp dev-report.md "$actor_dir/workspace/DEV_REPORT.md"
 fi
@@ -131,6 +134,13 @@ elif [[ -n ${LAUNDRY_SEEDS:-} ]]; then
 elif [[ ${LAUNDRY_POSE:-seed} != seed ]]; then
   read -r -a pose <<< "--pose $LAUNDRY_POSE"
   if (( ${#pose[@]} > 7 )); then starts=varied; fi
+fi
+if [[ ${LAUNDRY_TRAIN_VARIATION:-off} != off ]]; then
+  if [[ $starts != practice_pool || ${LAUNDRY_EVAL_AGENT:-0} == 1 ]]; then
+    echo "Train variation requires a practice pool and is disabled for evaluation" >&2
+    exit 2
+  fi
+  pool+=(--train-variation "$LAUNDRY_TRAIN_VARIATION")
 fi
 # Practice shows the actor the scorer's per-condition checks; the single-episode
 # held-out agent evaluation does not.

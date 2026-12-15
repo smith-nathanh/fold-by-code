@@ -146,6 +146,7 @@ def drive(cluster, tag, model, effort, stopped, logs, *, seconds=WALL_SECONDS, s
             print("Connected to Train. Starting local Codex. Events:", logs / "codex.jsonl", flush=True)
             shutil.copytree(ROOT / "foldkit", workspace / "foldkit",
                             ignore=shutil.ignore_patterns("__pycache__", "bridge.py", "eval_suite.py", "train_accounting.py",
+                                                         "train_variation.py", "train_garment.py", "garment_geometry.py",
                                                          "work_guard.py", "codex_local.py", "local_tools.py"))
             cmd = command(cluster, tag, workspace, model, effort)
             prompt = PROMPT
@@ -154,7 +155,10 @@ def drive(cluster, tag, model, effort, stopped, logs, *, seconds=WALL_SECONDS, s
                            "exercise a short Train trial, inspect a recording, and finish within 15 minutes. "
                            "There is no Dev evaluation.")
             else:
-                prompt += (f"\nAt most {seconds} seconds of researcher time remain in this round. "
+                prompt += ("\nCheck r.spec().get('train_variation', 'off') for physical Train settings. "
+                           "foldkit.variants can stress-test recognition offline on recorded Train clouds. "
+                           "Keep synthetic checks separate from physical fold results. "
+                           f"\nAt most {seconds} seconds of researcher time remain in this round. "
                            "Check r.budget()['session_seconds_left'] before long trials. "
                            "Leave time to finish your notes, commit tested work and end your turn "
                            "before the deadline, even if episodes remain. A forced timeout pauses Dev.")

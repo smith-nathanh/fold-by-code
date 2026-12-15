@@ -6,6 +6,8 @@ import json
 import math
 from pathlib import Path
 
+from .train_variation import placement_digest
+
 
 @dataclass
 class _Episode:
@@ -31,8 +33,7 @@ def _log_identity(task, pose):
         layout = ("seed", task["seed"])
     else:
         return garment_id, None
-    key = json.dumps([garment, layout], separators=(",", ":"))
-    return garment_id, sha256(key.encode()).hexdigest()
+    return garment_id, placement_digest(garment, layout, task.get("train_variant"))
 
 
 def _read_log(stream, episodes):

@@ -43,6 +43,7 @@ from foldkit.autoresearch import (
 from foldkit.eval_suite import CATEGORIES, render_dev_output, render_dev_report
 from foldkit.harnesses import SUPPORTED_HARNESSES, default_model_for_harness, validate_harness_model_pair
 from foldkit.train_accounting import summarize_practice
+from foldkit.train_variation import MODES as TRAIN_VARIATIONS, validate_pool
 
 
 def _run_submit(sky_python: Path, args: list[str], dry_run: bool) -> Path | None:
@@ -146,6 +147,8 @@ def main():
                         help="a message from you to the agent, put at the top of his DEV_REPORT.md "
                              "(text, or @FILE to read it from a file)")
     parser.add_argument("--train-split", type=Path, required=True, help="path to splits/train.json")
+    parser.add_argument("--train-variation", choices=TRAIN_VARIATIONS,
+                        help="vary Train pose, size and appearance, or also shape (default off, retained on resume)")
     parser.add_argument("--dev-split", type=Path, required=True, help="path to splits/dev.json")
     parser.add_argument("--demos", type=Path, default=None,
                         help="demonstrations file (scripts/extract-demos.py --pool) handed to practice sessions")
@@ -206,6 +209,8 @@ def main():
     state = json.loads(state_path.read_text()) if state_path.is_file() else {
         "completed_rounds": 0, "total_cost_usd": 0.0, "history": [], "started": False,
     }
+    if args.train_variation is None:
+        args.train_variation = state.get("train_variation", "off")
 
     if local:
         state.setdefault("experiment", args.run_dir.name)
@@ -248,6 +253,11 @@ def main():
     if args.only:
         train_split = run_dir / f"train-only-{args.only}.json"
         train_split.write_text(json.dumps(only_split(json.loads(args.train_split.read_text()), args.only), indent=1))
+    if args.train_variation != "off":
+        try:
+            validate_pool(json.loads(train_split.read_text())["garments"])
+        except (OSError, KeyError, TypeError, ValueError) as exc:
+            parser.error(f"invalid Train pool for --train-variation: {exc}")
 
     # Round 0: score the starting library, unless there is none or its score was given.
     if not state["started"]:
@@ -360,7 +370,11 @@ def main():
                 "--model", args.model,
                 "--reasoning-effort", args.reasoning_effort,
             ]
+            if args.train_variation != "off":
+                submit_args += ["--train-variation", args.train_variation]
             if local:
+                if (attempts or receipt.exists()) and args.train_variation != state.get("train_variation", "off"):
+                    parser.error("resume this round with its original --train-variation")
                 submit_args += ["--local-seconds", str(remaining), "--local-receipt", str(receipt)]
             else:
                 submit_args += ["--max-cost", f"{cap:.2f}"]
@@ -391,6 +405,10 @@ def main():
             if local and receipt.exists():
                 practice_res = _recover_practice(receipt)
             else:
+                # Save before submitting so a recovered local receipt reuses the same mode.
+                if state.get("train_variation") != args.train_variation:
+                    state["train_variation"] = args.train_variation
+                    save_state()
                 practice_res = _run_submit(args.sky_python, submit_args, args.dry_run)
             if args.dry_run:
                 print(f"[dry-run] Would next score the session's work/ on Dev ({args.dev_budget} actions per trial).")
@@ -405,6 +423,7 @@ def main():
             failure = actor_failure(practice_dir)
             train = summarize_practice([Path(r["practice_dir"]) for r in attempts] + [practice_dir])
             train["action_budget"] = args.train_budget
+            train["train_variation"] = args.train_variation
             if local:
                 valid = checkpoint(practice_dir)
                 attempt = json.loads((practice_dir / "agent-result.json").read_text())

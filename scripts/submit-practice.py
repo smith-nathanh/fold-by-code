@@ -24,6 +24,7 @@ from foldkit.harnesses import (
     validate_harness_model_pair,
 )
 from foldkit.train_accounting import summarize_practice
+from foldkit.train_variation import MODES as TRAIN_VARIATIONS, validate_pool
 
 CLUSTER = "laundry-practice"
 RHO_AGENT_REPO = "https://github.com/smith-nathanh/rho-agent.git"
@@ -85,6 +86,8 @@ def main():
                         help="varied per-episode random seeds for --garment (full workspace pose distribution)")
     parser.add_argument("--train-split", type=Path,
                         help="JSON train split (splits/train.json) for agent-driven multi-garment switching")
+    parser.add_argument("--train-variation", choices=TRAIN_VARIATIONS, default="off",
+                        help="vary Train pose, size and appearance (pose), or also garment proportions (shape)")
     parser.add_argument("--demos", type=Path,
                         help="demonstrations for the --train-split garments (scripts/extract-demos.py --pool), "
                              "replayable by the actor in practice")
@@ -123,6 +126,12 @@ def main():
     parser.add_argument("--dev-frames", type=Path, help="anonymized Dev contact sheets for practice")
     args = parser.parse_args()
     local = args.harness == "codex-local"
+    if args.train_variation != "off":
+        if (not args.train_split or args.eval_agent or args.eval_module or args.eval_suite
+                or args.debug_session or args.replay_demos):
+            parser.error("--train-variation requires Train practice with --train-split")
+        if args.start_pose or args.starts or args.seeds or not 100 <= args.seed_base < 900:
+            parser.error("--train-variation uses fresh pool starts with --seed-base in 100..899")
     if args.local_smoke and (not local or args.episodes != 4 or args.prior_work):
         parser.error("--local-smoke requires four codex-local episodes from scratch")
     if (args.local_seconds is not None or args.local_receipt) and (not local or args.local_smoke):
@@ -138,7 +147,6 @@ def main():
             parser.error(f"--local-seconds must be in 1..{codex_local.WALL_SECONDS}")
         if args.local_receipt and args.local_receipt.exists():
             parser.error("a previous attempt already recorded research time at this path")
-        codex_local.preflight()
     if (args.experience or args.dev_frames) and (not args.train_split or args.eval_agent or
             args.eval_module or args.eval_suite or args.debug_session or args.replay_demos):
         parser.error("experience and Dev frames require Train practice")
@@ -187,11 +195,18 @@ def main():
         garments_map = raw_train.get("garments") if isinstance(raw_train, dict) else None
         if not isinstance(garments_map, dict) or not any(garments_map.values()):
             parser.error(f"{args.train_split} must contain a non-empty 'garments' dict")
+        if args.train_variation != "off":
+            try:
+                validate_pool(garments_map)
+            except ValueError as exc:
+                parser.error(str(exc))
         # Ensure initial lift check & sim boot use a garment from the train split.
         if args.kind not in garments_map or args.garment not in garments_map[args.kind]:
             first_kind = next(k for k, v in garments_map.items() if v)
             args.kind = first_kind
             args.garment = garments_map[first_kind][0]
+    if local:
+        codex_local.preflight()
     repo = Path(__file__).resolve().parents[1]
     key = ""
     if not local and not (args.debug_session or args.replay_demos or args.eval_module or args.eval_suite):
@@ -204,6 +219,11 @@ def main():
         archive(repo, bundle, ["HEAD"])
         with tarfile.open(bundle) as tar:
             tar.extractall(stage, filter="data")
+        if args.train_variation != "off":
+            # The VM receives HEAD. An older job script would silently ignore the setting.
+            for module in ("train_variation", "train_garment", "garment_geometry", "variants"):
+                if not (stage / "foldkit" / f"{module}.py").is_file():
+                    parser.error(f"staged HEAD is missing foldkit/{module}.py for --train-variation")
         if args.rho_repo is not None:
             archive(args.rho_repo, stage / "rho-source.tar", [
                 "--prefix=rho-src/", RHO_AGENT_COMMIT,
@@ -278,6 +298,7 @@ def main():
                           "LAUNDRY_HAS_DEV_FRAMES": "1" if args.dev_frames else "0",
                           "LAUNDRY_HAS_DEV_OUTPUT": "1" if args.dev_output else "0",
                           "LAUNDRY_PRACTICE_POOL": "1" if args.train_split else "0",
+                          "LAUNDRY_TRAIN_VARIATION": args.train_variation,
                           "LAUNDRY_HAS_DEMOS": "1" if args.demos else "0",
                           "LAUNDRY_SEED_BASE": str(args.seed_base),
                           "LAUNDRY_EVAL_AGENT": "1" if args.eval_agent else "0",
@@ -345,6 +366,7 @@ def main():
             if args.train_split:
                 for session in dest.glob("practice-*"):
                     counts = summarize_practice([session])
+                    counts["train_variation"] = args.train_variation
                     (session / "train-summary.json").write_text(json.dumps(counts, indent=2))
                     print("Train session:", counts, flush=True)
         elif code == 0:

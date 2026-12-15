@@ -19,6 +19,7 @@ from uuid import uuid4
 
 from .diagnostics import Archive, Trace
 from .png import write_png
+from .train_variation import MODES, draw, placement_digest, validate_pool
 from .video import encode_episode_frames
 from .work_guard import ChangedControlFiles, SnapshotStore, control_digest, control_files
 
@@ -82,10 +83,19 @@ class Session:
                  practice_pool=None, seed_base=100, reset_timeout=None,
                  work_dir=None, work_user=None, verified_snapshots=None,
                  expose_checks=False, expose_effort=False, demos=None,
-                 experience=None, prior_experience=None, pictures=False):
+                 experience=None, prior_experience=None, pictures=False, train_variation="off"):
         if max_attempts_per_start <= 0:
             raise ValueError("max_attempts_per_start must be positive")
         self.practice_pool = None
+        if train_variation not in MODES:
+            raise ValueError("unknown Train variation mode")
+        if train_variation != "off":
+            if not expose_checks or tasks is not None or poses is not None or choose_pose:
+                raise ValueError("variation requires Train practice with scorer feedback")
+            validate_pool(practice_pool)
+            if not 100 <= seed_base < 900:
+                raise ValueError("variation requires standard Train seeds (100..899)")
+        self.train_variation = train_variation
         # Public ledger identity, unrelated to simulator URLs and trial leases.
         self.practice_session_id = uuid4().hex if practice_pool is not None else None
         self.demos = {}
@@ -199,7 +209,7 @@ class Session:
         self.episode_ended = None  # why this episode stopped; None while it runs
         self.next_wanted = False
         self.ended = None  # why the whole session stopped
-        self.archive = (Archive(experience, prior_experience, self.practice_pool)
+        self.archive = (Archive(experience, prior_experience, self.practice_pool, self.train_variation)
                         if experience and self.practice_pool and self.expose_checks else None)
         self.pictures = pictures
         self.trace = self._new_trace()
@@ -218,7 +228,7 @@ class Session:
                 self.trace.errors.append(str(exc))
                 self.record(event="recording_error", episode=self.episode, error=str(exc))
 
-    def _make_practice_task(self, category, garment_index, demo=None):
+    def _make_practice_task(self, category, garment_index, demo=None, variation=None):
         pool = self.practice_pool[category]
         idx = int(garment_index) % len(pool)
         if demo is not None:
@@ -231,19 +241,26 @@ class Session:
         if 100 <= self.practice_seed_base < 900:
             seed = 100 + (seed - 100) % 800
         self.practice_seed_step += 1
-        return {
+        task = {
             "garment": pool[idx],
             "kind": category,
             "seed": seed,
             "reseed_garment_rng": True,
             "garment_index": idx,
         }
+        mode = variation if variation is not None else self.train_variation
+        if mode != "off":
+            task["train_variant"] = draw(mode, category, pool[idx], seed, self.practice_pool)
+        return task
 
     def _apply_task(self, index):
         spec = self.tasks[index]
         self.task["garment_name"] = spec["garment"]
         self.task["garment_type"] = spec["kind"]
         self.task["seed"] = int(spec.get("seed", 0))
+        self.task.pop("train_variant", None)
+        if self.practice_pool is not None and "train_variant" in spec:
+            self.task["train_variant"] = spec["train_variant"]
         if spec.get("pose") is not None:
             self.task["initial_pose"] = list(spec["pose"])
         else:
@@ -266,8 +283,7 @@ class Session:
         if isinstance(pose, (list, tuple)) and len(pose) == 6 and all(
                 type(x) in (float, int) and math.isfinite(x) for x in pose):
             layout = ("pose", [float(x) or 0.0 for x in pose])
-        key = json.dumps([self.task["garment_name"], layout], separators=(",", ":"))
-        return hashlib.sha256(key.encode()).hexdigest()
+        return placement_digest(self.task["garment_name"], layout, self.task.get("train_variant"))
 
     def _train_evidence(self, reason):
         digest = next(iter(self.submitted_digests)) if len(self.submitted_digests) == 1 else None
@@ -623,6 +639,8 @@ class Session:
                     return dict(spec, episodes=1, starts=1, varied_starts=False, max_attempts_per_start=1)
                 if self.practice_pool is not None:
                     spec["practice_pool"] = {k: len(v) for k, v in self.practice_pool.items()}
+                    if self.train_variation != "off" and trial_id is None:
+                        spec["train_variation"] = self.train_variation
                     if self.demos:
                         # Steps in each demonstration, by category then garment_index.
                         spec["demos"] = {cat: [[len(d["actions"]) for d in found] for found in by_garment]
@@ -634,6 +652,13 @@ class Session:
                 if not self.actor_reset_allowed:
                     raise ValueError("resets are disabled during this evaluation episode")
                 practice_start = data.get("practice_start")
+                mode = data.get("variation")
+                if mode is not None:
+                    if (self.train_variation == "off" or mode not in MODES or
+                            (mode == "shape" and self.train_variation != "shape")):
+                        raise ValueError("variation is not enabled for that mode")
+                    if data.get("same_start") or practice_start is not None or data.get("demo") is not None:
+                        raise ValueError("variation requires a fresh Train start")
                 restored = None
                 if isinstance(practice_start, str) and self.archive:
                     practice_start, restored = self.archive.replay(practice_start, self.tasks, self.demos)
@@ -699,9 +724,9 @@ class Session:
                             raise ValueError(
                                 f"garment_index must be an int in 0..{len(self.practice_pool[chosen_cat]) - 1}"
                             )
-                    self.next_practice_request = (chosen_cat, garment_index, demo)
+                    self.next_practice_request = (chosen_cat, garment_index, demo, mode)
                 elif self.practice_pool is not None and not same_start:
-                    self.next_practice_request = (self.tasks[self.start_index]["kind"], None, None)
+                    self.next_practice_request = (self.tasks[self.start_index]["kind"], None, None, mode)
                 else:
                     self.next_practice_request = None
                 if same_start and self.varied_starts:
@@ -894,14 +919,14 @@ class Session:
                         elif self.next_same_start:
                             self.start_attempt += 1
                         else:
-                            req_cat, req_idx, req_demo = (self.next_practice_request
-                                                          or (self.tasks[self.start_index]["kind"], None, None))
+                            default = (self.tasks[self.start_index]["kind"], None, None, None)
+                            req_cat, req_idx, req_demo, mode = self.next_practice_request or default
                             pool = self.practice_pool[req_cat]
                             if req_idx is None:
                                 req_idx = self.practice_cursors[req_cat]
                             if req_demo is None:
                                 self.practice_cursors[req_cat] = (req_idx + 1) % len(pool)
-                            self.tasks.append(self._make_practice_task(req_cat, req_idx, req_demo))
+                            self.tasks.append(self._make_practice_task(req_cat, req_idx, req_demo, mode))
                             self.start_index = len(self.tasks) - 1
                             self.start_attempt = 0
                         self._apply_task(self.start_index)
@@ -928,6 +953,8 @@ class Session:
             if not self.started:
                 raise ValueError("simulator must request a task first")
             if path == "/reset":
+                if data.get("train_variant") != self.task.get("train_variant"):
+                    raise ValueError("simulator did not confirm the requested Train variation")
                 if self.practice_pool is not None:
                     garment_info = data.get("garment_info") or {}
                     poses = garment_info.get("object_initial_pose") if isinstance(garment_info, dict) else None
@@ -1102,6 +1129,8 @@ def main():
                         help="JSON list of task dicts ({garment, kind, seed, pose?}) instead of --garment")
     parser.add_argument("--practice-pool", type=Path,
                         help="JSON train split ({garments: {kind: [garment, ...]}}) allowing agent-chosen category switches")
+    parser.add_argument("--train-variation", choices=MODES, default="off",
+                        help="seeded garment variation on fresh Train starts only")
     parser.add_argument("--seed-base", type=int, default=100,
                         help="starting practice seed for --practice-pool (stays in seed_base..seed_base+799)")
     parser.add_argument("--budget", type=int, default=600, help="actions per episode")
@@ -1184,6 +1213,7 @@ def main():
                           choose_pose=args.choose_pose,
                           poses=poses, tasks=tasks,
                           practice_pool=practice_pool,
+                          train_variation=args.train_variation,
                           seed_base=args.seed_base,
                           max_attempts_per_start=args.max_attempts_per_start,
                           work_dir=args.work_dir,

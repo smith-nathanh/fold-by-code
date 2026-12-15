@@ -157,6 +157,8 @@ def launch_with_observer(args):
         Applied both on /next_task and right before env.reset() so in-place
         env.switch_garment() calls never clobber the requested seed.
         """
+        if endpoint == "/reset" and start_state.get("applied") is not None:
+            data = dict(data, train_variant=start_state["applied"])
         reply = post(policy, endpoint, data)
         env = getattr(policy, "_env", None)
         if endpoint == "/next_task" and env is not None and not reply.get("shutdown"):
@@ -165,7 +167,15 @@ def launch_with_observer(args):
                 place_garment_on_reset(env)
             start_state["task"] = dict(reply)
             start_state["pose"] = reply.get("initial_pose")
+            start_state["applied"] = None
             _apply_task_rng(env, start_state["task"])
+            if "train_variant" in reply and "garments" not in start_state:
+                # The simulator's Python runs in its own upstream checkout.
+                sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+                from foldkit.train_garment import TrainGarments
+                start_state["garments"] = TrainGarments(env)
+            if "garments" in start_state:
+                start_state["garments"].select(reply)
         return reply
 
     def place_garment_on_reset(env):
@@ -181,6 +191,8 @@ def launch_with_observer(args):
             if start_state.get("task") is not None:
                 _apply_task_rng(env, start_state["task"])
             result = reset(*args, **kwargs)
+            if "garments" in start_state:
+                start_state["applied"] = start_state["garments"].place()
             if start_state.get("pose") is not None:
                 env.set_all_pose({"Garment": list(start_state["pose"])})
             return result

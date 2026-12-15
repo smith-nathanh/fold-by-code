@@ -29,7 +29,8 @@ class Robot:
         """Current paused frame, with each gripper's modelled pose and the time left."""
         return self._annotate(self._post("/actor/observe", {}))
 
-    def reset(self, same_start=False, category=None, garment_index=None, demo=None, practice_start=None):
+    def reset(self, same_start=False, category=None, garment_index=None, demo=None, practice_start=None,
+              *, variation=None):
         """Abandon this episode and start the next.
 
         When starts vary across episodes, reset() advances to the next start and
@@ -41,6 +42,7 @@ class Robot:
         Where spec()["demos"] exists, demo=k lays that garment where its k-th
         demonstration was recorded, ready for the rows from demo().
         practice_start=i replays a Train start_index from this session.
+        In a varied Train session, variation="off" chooses a fresh original.
         Returns the new episode's first frame. Raises if no episodes are left.
         """
         body = {"follow_restarts": True}
@@ -54,6 +56,8 @@ class Robot:
             body["demo"] = demo
         if practice_start is not None:
             body["practice_start"] = practice_start
+        if variation is not None:
+            body["variation"] = variation
         obs = self._post("/actor/reset", body)
         while "pending_reset_episode" in obs:
             # Recovery may take more than one HTTP timeout. Observing the

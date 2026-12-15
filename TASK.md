@@ -216,6 +216,28 @@ On Dev, `DEV_OUTPUT.md` also includes scorer trajectories, simultaneous pass cou
 
 For optional first-pass statistics, print the exact line `FOLD_PASS first` at the beginning of the initial pass and `FOLD_PASS recovery` when a later correction begins. Dev reports these self-reported stages separately from official scoring. Unmarked trials are excluded from these statistics.
 
+### Train variation and recognition checks
+
+`r.spec().get("train_variation", "off")` gives the default for fresh practice starts. In `pose` mode, the simulator varies overall size, placement and appearance. In `shape` mode, it can also change body and sleeve proportions, waist and leg dimensions, and taper. Scoring distances follow each changed landmark pair. A variant keeps its source garment ID and has its own placement ID.
+
+In either enabled mode, `r.reset(variation="off")` gets a fresh original garment. You can combine it with `category` and `garment_index`. Run `r.trial()` on the untouched frame to try your code there. A shape session also accepts `variation="pose"`. Demo resets always use the original. Retries and replays reuse their existing variation. Each physical start or retry costs an episode. After a varied attempt, `ep.meta["variation"]` in `r.dataset()` records the changes for offline analysis.
+
+Some garment IDs share the same original mesh. To measure transfer across shapes, split the recorded data by `geometry` before making synthetic examples. This keeps all appearances, placements and descendants of a source mesh together. Each category with at least two recorded geometries contributes at least one to each side. A category with only one stays in training. You need at least one category with two shapes for this split.
+
+```python
+from foldkit import Robot
+from foldkit.variants import Transform, sample_transforms, variants
+
+data = Robot().dataset()
+train, held = data.split(by="geometry", fraction=.2, seed=7)
+changes = [Transform(), *sample_transforms(32, seed=7)]
+for example in variants(held, changes):
+    xyz = example.xyz  # Nx3 world coordinates in metres
+    # Run your own predictor on xyz. Compare its output to example.category.
+```
+
+`variants` reads frame zero once per distinct placement with a recording. Its default crop selects points 3–40 mm above the estimated table and away from the arm bases. Pass `foreground=your_function` to select points from the full valid XYZ cloud yourself. Use `Transform(scale_x=1.05, scale_y=.95).apply(xyz)` for a specific change. These checks cost no episodes. They test recognition on transformed observations. Report them separately from physical folds. The offline tools and labels belong in research scripts and tests, outside the autonomous entrypoint.
+
 ## Evaluation
 
 **Automated evaluation contract (`python -m work.fold`):** After a practice session, an automated zero-shot verifier runs **`python -m work.fold`** (with no CLI arguments, connecting via `Robot()`) on unseen starts and unseen garments across **all four categories** (`pant_short`, `pant_long`, `top_short`, `top_long`) with **one episode per trial (no resets, no `practice_category` key) and a 600-step action budget**.

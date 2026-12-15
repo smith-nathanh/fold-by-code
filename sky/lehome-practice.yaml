@@ -47,6 +47,7 @@ envs:
   LAUNDRY_HAS_DEV_FRAMES: "0"
   LAUNDRY_HAS_DEV_OUTPUT: "0"
   LAUNDRY_PRACTICE_POOL: "0"
+  LAUNDRY_TRAIN_VARIATION: "off"
   LAUNDRY_HAS_DEMOS: "0"
   LAUNDRY_SEED_BASE: "100"
   LAUNDRY_EVAL_AGENT: "0"
@@ -58,6 +59,9 @@ setup: |
   env -u RHO_AGENT_API_KEY LAUNDRY_SIM_ONLY=1 bash scripts/prepare-lehome.sh
 run: |
   set -eu
+  # Keep the practice setting away from the lift check and evaluation processes.
+  train_variation=${LAUNDRY_TRAIN_VARIATION:-off}
+  unset LAUNDRY_TRAIN_VARIATION
   export PATH="$HOME/.local/bin:$PATH"
   export LAUNDRY_RESULTS_ROOT="$HOME/laundry-work/results${LAUNDRY_RESULTS_SUBDIR:+/$LAUNDRY_RESULTS_SUBDIR}"
   mkdir -p "$LAUNDRY_RESULTS_ROOT"
@@ -98,4 +102,4 @@ run: |
     exit 0
   fi
   [ "$mode" = practice ] || [ "$mode" = practice-prior-work ] || { echo "unknown job mode: $mode"; exit 1; }
-  timeout 180m bash scripts/run-practice.sh
+  LAUNDRY_TRAIN_VARIATION="$train_variation" timeout 180m bash scripts/run-practice.sh

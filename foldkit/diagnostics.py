@@ -7,6 +7,7 @@ from pathlib import Path
 import zlib
 
 from .png import decode_rgb
+from .train_variation import geometry_id
 
 
 def jpeg(image, size=None):
@@ -185,8 +186,15 @@ class Trace:
         self.features["steps"] = row["steps"]
         if info["tracking_mae_rad"] is not None:
             self.features["tracking_mae_rad"] = info["tracking_mae_rad"]
-        meta = dict(row, id=self.folder.name, frames=self.frames, features=self.features,
+        meta = dict(row, id=self.folder.name, geometry_id=geometry_id(task["garment"]),
+                    frames=self.frames, features=self.features,
                     diagnostics=info, scene=facts)
+        if "train_variant" in task:
+            # Only the offline researcher sees the transformation. Source
+            # and material filenames stay with the private reset recipe.
+            recipe = task["train_variant"]
+            meta["variation"] = {k: v for k, v in recipe.items() if k != "material"}
+            meta["variation"]["material_swap"] = recipe["material"] is not None
         (self.folder / "motion.json").write_text(json.dumps(dict(samples=self.motion, commands=self.targets)))
         (self.folder / "start.json").write_text(json.dumps(task))
         tmp = self.folder / "meta.tmp"
@@ -197,7 +205,9 @@ class Trace:
 
 class Archive:
     """Only completed Train records are addressable. Start recipes stay server-side."""
-    def __init__(self, root, prior, pool):
+    def __init__(self, root, prior, pool, train_variation="off"):
+        self.pool = pool
+        self.train_variation = train_variation
         self.root = Path(root)
         self.entries = {}
         if prior:
@@ -208,6 +218,7 @@ class Archive:
                 if name not in pool.get(cat, []) or path.parent.name != meta["id"]:
                     continue
                 task["garment_index"] = pool[cat].index(name)
+                meta["geometry_id"] = geometry_id(name)
                 self.add(meta, task, path.parent)
 
     def add(self, meta, task, folder):
@@ -236,6 +247,15 @@ class Archive:
             task.update(demo=number, pose=old["pose"])
         elif type(old["seed"]) is int and 100 <= old["seed"] < 900:
             task.update(reseed_garment_rng=True)
+            if "train_variant" in old:
+                from .train_variation import draw
+                mode = old["train_variant"]["mode"]
+                if self.train_variation not in (mode, "shape"):
+                    raise ValueError("original Train variation mode unavailable for replay")
+                recipe = draw(mode, cat, old["garment"], old["seed"], self.pool)
+                if old["train_variant"] != recipe:
+                    raise ValueError("Train variation recipe changed or unavailable")
+                task["train_variant"] = recipe
         else:
             raise ValueError("outside the standard Train seed range")
         return next((i for i, item in enumerate(tasks) if item == task), len(tasks)), task

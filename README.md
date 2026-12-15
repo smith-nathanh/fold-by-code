@@ -137,6 +137,12 @@ python scripts/autoresearch.py \
 
 The loop prints where each round's `work/` is and which round scored best. `<run>/current` always holds the latest round's policy. Every session continues from the one before it and is told each earlier round's Dev score. Nothing is promoted or discarded automatically.
 
+### Varying Train garments
+
+The 20 Train garments use 14 distinct starting meshes. The five short-sleeved tops share two shapes, as do the five pairs of shorts. Add `--train-variation shape` to a pool practice or autoresearch command to vary garment proportions, size, placement and appearance. Use `--train-variation pose` for the same treatment with the original proportions. Both modes are experimental and off by default. Demonstrations, Dev and Test use the original assets.
+
+The researcher can also [generate variations from recorded depth](TASK.md#train-variation-and-recognition-checks) without spending simulator episodes. See the [Train variation notes](notes/train-variation.md) for the ranges, scoring checks and local validation.
+
 ### Practice and evaluation budgets
 
 `scripts/autoresearch.py` has independent `--train-budget` and `--dev-budget` limits, both defaulting to 600 actions per episode. Its legacy `--budget` flag affects Train only. For a single job, `scripts/submit-practice.py --budget` sets that job's limit. E011 explicitly sets both limits to 600.
@@ -148,7 +154,7 @@ Every allocated Train episode still costs one slot. See `practice-*/train-summar
 | `observation_only_resets` | The simulator produced the starting frame, then reset before any robot action. |
 | `physical_attempts` | At least one robot action was issued, including partial attempts and demo replays. |
 | `other_zero_step_episodes` | All other slots without an issued action, including pre-frame failures. |
-| `unique_placements` | Distinct garment and initial placement pairs with actions, using the recorded pose or the task seed when no pose is available. Repeating a placement under another start index counts once. |
+| `unique_placements` | Distinct combinations of garment, variation and initial placement with actions. Repeats count once. The task seed stands in for a missing pose. |
 
 The report also flags unfinished episodes and missing evidence. Incomplete logs can give a lower bound on issued actions. A Dev suite records the actual action limit in `suite-summary.json`. Each policy invocation gets a single-trial view of the robot, an empty history, a read-only policy and fresh writable storage. Only the evaluator retains the complete trial sequence.
 
