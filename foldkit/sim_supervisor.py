@@ -2,8 +2,8 @@
 
 Runs the simulator in its own process group and polls the bridge's secret
 /sim_health endpoint. If Isaac Sim deadlocks during a garment switch/reset
-(no frame 0 within --reset-stall-s) or exits unexpectedly before the session
-ends, kills the stuck process group, tells the bridge /sim_restarting, and
+(no frame 0 within --reset-stall-s), exits unexpectedly, or the bridge flags
+an invalid start or unstable physics, kills the process group, tells the bridge /sim_restarting, and
 relaunches up to --max-restarts times between usable practice episodes.
 A failure before the first frame replays the same start. A mid-episode crash
 ends that attempt.
@@ -110,6 +110,11 @@ def supervise(
                         break
                     if health.get("ended"):
                         stop_requested = True
+                        break
+                    # /next_task can already have shut down the bad simulator
+                    # by the time we poll. Preserve the cause even on exit 0.
+                    if health.get("restart_requested"):
+                        failure_reason = health["restart_requested"]
                         break
                     if rc is not None:
                         failure_reason = "simulator_exited" if rc == 0 else f"simulator_exited_{rc}"

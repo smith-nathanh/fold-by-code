@@ -107,7 +107,8 @@ class LocalTest(unittest.TestCase):
         self.assertTrue(replies[2]["result"]["isError"])
 
     def fake_run(self, code, seconds=3, smoke=False):
-        cmd = [sys.executable, "-c", "import sys; prompt = sys.stdin.read(); "+code]
+        cmd = [sys.executable, "-c", "import sys, pathlib; prompt = sys.stdin.read(); "
+               "assert not pathlib.Path('foldkit/placement.py').exists(); " + code]
         receipt = self.root / f"{uuid4()}.json"
         with patch.object(local, "call", return_value={"isError": False}), \
              patch.object(local, "signal_job", return_value=True) as pulse, patch.object(local, "command", return_value=cmd):

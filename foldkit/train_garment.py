@@ -12,7 +12,23 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 from .garment_geometry import deform_garment
+from .placement import placement_error
 from .train_variation import validate_pool
+
+
+def park_arms(env):
+    """Move both simulated arms to LeHome's settling pose before a Train swap."""
+    from scripts.utils.common import DUAL_ARM_HOME_POSITION
+
+    for arm, pose in zip((env.left_arm, env.right_arm), DUAL_ARM_HOME_POSITION.reshape(2, 6)):
+        target = arm.data.default_joint_pos.new_tensor(pose[None, :])
+        zero = target * 0
+        arm.set_joint_position_target(target)
+        arm.set_joint_velocity_target(zero)
+        arm.write_joint_state_to_sim(target, zero)
+        # switch_garment advances sim.step() directly, bypassing the usual
+        # env.step() flush. Don't let the last fold's targets drive those steps.
+        arm.write_data_to_sim()
 
 
 def write_rest_layer(source, destination, kind, cfg, factors):
@@ -83,17 +99,28 @@ class TrainGarments:
 
     def select(self, task):
         """Call before the upstream remote loop switches to the requested name."""
-        previous = self.recipe
-        self.recipe = task.get("train_variant")
-        self.name, self.kind = task["garment_name"], task["garment_type"]
-        if self.recipe:
-            validate_pool({self.kind: [self.name, self.recipe["material"] or self.name]})
-            if self.recipe["version"] != 1 or task.get("initial_pose") is not None:
+        recipe = task.get("train_variant")
+        name, kind = task["garment_name"], task["garment_type"]
+        if recipe:
+            validate_pool({kind: [name, recipe["material"] or name]})
+            if recipe["version"] != 1 or task.get("initial_pose") is not None:
                 raise ValueError("invalid Train variation recipe")
-        # LeHome only rebuilds the cloth on a name change. Changing shape,
-        # including returning to a clean demo, also requires a fresh object.
-        if self.env.cfg.garment_name == self.name and self.recipe != previous:
-            self.env.switch_garment(self.name)
+        # LeHome simulates the new cloth before caching its initial points.
+        # Waiting until env.reset() to clear the arms can deform that cache.
+        same_name = self.env.cfg.garment_name == name
+        changed = recipe != self.recipe
+        if not same_name or changed:
+            park_arms(self.env)
+        self.name, self.kind, self.recipe = name, kind, recipe
+        # The upstream loop owns name changes. We own same-name rebuilds,
+        # including the switch back to an unmodified demonstration garment.
+        if same_name and changed:
+            self.env.switch_garment(name)
+
+    def placement_error(self):
+        """Inspect live world positions after settling, never the cached reset pose."""
+        points = self.env.object.get_current_mesh_points()[0]
+        return placement_error(points)
 
     def place(self):
         """Offset the freshly seeded pose before settling. Return a reset receipt."""

@@ -157,8 +157,16 @@ def launch_with_observer(args):
         Applied both on /next_task and right before env.reset() so in-place
         env.switch_garment() calls never clobber the requested seed.
         """
-        if endpoint == "/reset" and start_state.get("applied") is not None:
-            data = dict(data, train_variant=start_state["applied"])
+        if "garments" in start_state:
+            if endpoint == "/reset":
+                # Upstream sends this after settling. The requested pose alone
+                # cannot tell us if the garment stayed on the table.
+                data = dict(data, placement_error=start_state["garments"].placement_error())
+                if start_state["applied"] is not None:
+                    data["train_variant"] = start_state["applied"]
+            elif endpoint == "/update_check_status":
+                # Early success skips the next /infer, including its joint check.
+                data = {**data, "observation.state": policy._env.obs_buf["observation.state"].tolist()}
         reply = post(policy, endpoint, data)
         env = getattr(policy, "_env", None)
         if endpoint == "/next_task" and env is not None and not reply.get("shutdown"):
@@ -169,7 +177,7 @@ def launch_with_observer(args):
             start_state["pose"] = reply.get("initial_pose")
             start_state["applied"] = None
             _apply_task_rng(env, start_state["task"])
-            if "train_variant" in reply and "garments" not in start_state:
+            if reply.get("check_placement") and "garments" not in start_state:
                 # The simulator's Python runs in its own upstream checkout.
                 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
                 from foldkit.train_garment import TrainGarments

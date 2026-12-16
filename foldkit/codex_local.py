@@ -146,7 +146,7 @@ def drive(cluster, tag, model, effort, stopped, logs, *, seconds=WALL_SECONDS, s
             print("Connected to Train. Starting local Codex. Events:", logs / "codex.jsonl", flush=True)
             shutil.copytree(ROOT / "foldkit", workspace / "foldkit",
                             ignore=shutil.ignore_patterns("__pycache__", "bridge.py", "eval_suite.py", "train_accounting.py",
-                                                         "train_variation.py", "train_garment.py", "garment_geometry.py",
+                                                         "train_variation.py", "train_garment.py", "garment_geometry.py", "placement.py",
                                                          "work_guard.py", "codex_local.py", "local_tools.py"))
             cmd = command(cluster, tag, workspace, model, effort)
             prompt = PROMPT

@@ -999,7 +999,7 @@ class DemosAndTrialTest(unittest.TestCase):
                     if task.get("shutdown"):
                         return
                     tasks.append(task)
-                    simulator._post("/reset", {})
+                    simulator._post("/reset", {"placement_error": None})
                     sample = {**observation(), "check_distances": [1.0],
                               "top_depth": {"base64": "6AM=", "dtype": "uint16", "shape": [1, 1]}}
                     while not simulator._post("/infer", sample).get("stop"):
@@ -1022,13 +1022,15 @@ class DemosAndTrialTest(unittest.TestCase):
         robot = Robot()
         robot._post = session.handle
         session.handle("/next_task", {})
+        session.handle("/reset", {"placement_error": None})
         sample = {**observation(), "check_status": [False], "check_distances": [2.0],
                   "top_depth": {"base64": "6AM=", "dtype": "uint16", "shape": [1, 1]}}
 
         def simulate():
             for _ in range(30):
                 session.handle("/infer", sample)
-            session.handle("/update_check_status", {"check_status": [True], "check_distances": [0.8]})
+            session.handle("/update_check_status", {"check_status": [True], "check_distances": [0.8],
+                                                    "observation.state": [0.] * 12})
 
         runner = Thread(target=simulate)
         runner.start()

@@ -25,6 +25,7 @@ class ExperienceTest(unittest.TestCase):
 
     def record(self, s, unstable=False):
         s.handle("/next_task", {})
+        s.handle("/reset", {"placement_error": None})
         s.pending.extend([[.1]*12]*12)
         for step in range(13):
             obs = observation()

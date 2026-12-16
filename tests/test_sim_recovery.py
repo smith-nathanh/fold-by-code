@@ -47,6 +47,15 @@ class RecoveryTest(unittest.TestCase):
         self.assertEqual(requests, [("/sim_restarting", "simulator_reset_stall_120s")] * 3
                          + [("/sim_exited", "simulator_reset_stall_120s")])
 
+    def test_bridge_requested_restarts_are_immediate_bounded_and_keep_the_cause(self):
+        reason = "simulator_invalid_placement"
+        health = {"episode": 2, "last_usable_episode": 1, "connected": True,
+                  "restart_requested": reason}
+        # An invalid process may have exited normally after /next_task.
+        result, requests = self.run_watchdog([(rc, health) for rc in (None, 0, 134, None)])
+        self.assertEqual(result, 1)
+        self.assertEqual(requests, [("/sim_restarting", reason)] * 3 + [("/sim_exited", reason)])
+
     def test_crashes_in_successive_starts_without_a_usable_episode_are_bounded(self):
         crashes = [(134, {"episode": episode, "last_usable_episode": 3, "connected": True})
                    for episode in range(4, 8)]

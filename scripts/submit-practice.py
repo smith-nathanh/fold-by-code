@@ -221,7 +221,7 @@ def main():
             tar.extractall(stage, filter="data")
         if args.train_variation != "off":
             # The VM receives HEAD. An older job script would silently ignore the setting.
-            for module in ("train_variation", "train_garment", "garment_geometry", "variants"):
+            for module in ("train_variation", "train_garment", "garment_geometry", "placement", "variants"):
                 if not (stage / "foldkit" / f"{module}.py").is_file():
                     parser.error(f"staged HEAD is missing foldkit/{module}.py for --train-variation")
         if args.rho_repo is not None:

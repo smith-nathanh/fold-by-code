@@ -10,6 +10,37 @@ from tests.test_bridge import observation
 
 
 class ResetWaitTest(unittest.TestCase):
+    def test_preflight_waits_across_rejected_first_placement(self):
+        session = Session("shirt", "top_long", 0, 10, io.StringIO(), timeout=3,
+                          practice_pool={"top_long": ["shirt"]}, expose_checks=True)
+        robot = Robot()
+        calls = Queue()
+
+        def post(path, body):
+            with session.changed:
+                if path == "/actor/observe":
+                    calls.put(body)
+                return session.handle(path, body)
+
+        with ThreadPoolExecutor(2) as workers, patch.object(robot, "_post", post):
+            try:
+                preflight = workers.submit(robot.observe)
+                self.assertTrue(calls.get(timeout=1)["follow_restarts"])
+                task = dict(session.handle("/next_task", {}))
+                session.handle("/reset", {"placement_error": "outside_workspace"})
+                session.handle("/sim_restarting", {"reason": session.restart_requested})
+                self.assertTrue(calls.get(timeout=1)["follow_restarts"])
+                self.assertEqual(session.handle("/next_task", {}), task)
+                session.handle("/reset", {"placement_error": None})
+                workers.submit(session.handle, "/infer", observation())
+                frame = preflight.result(timeout=1)
+                self.assertEqual((frame["episode"], frame["step"]), (0, 0))
+                self.assertNotIn("check_placement", frame)
+                self.assertFalse(session.history)
+            finally:
+                with session.changed:
+                    session.finish("done")
+
     def test_reset_follows_restarts_without_selecting_another_start(self):
         pool = {"top_long": ["shirt"], "pant_long": ["trousers"]}
         session = Session("shirt", "top_long", 0, 10, io.StringIO(), timeout=5,

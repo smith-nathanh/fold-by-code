@@ -136,7 +136,9 @@ When the fold is judged complete the episode ends with a done response whose rea
 
 The reverse also holds, in evaluation as much as in practice: if you are still receiving observations after your finished fold has crossed a scoring step, the fold did not count. An episode that has not ended is one that has not succeeded. The unused steps are then free, so `work/fold.py` must not exit there. It should look at the cameras and depth again, work out what is off (a layer not far enough over, edges not aligned, cloth dragged out of place), correct it, cross another scoring step, and repeat until the episode ends or `remaining` runs out. Use the practice-only checks to learn which condition each of your folds tends to miss and what that looks like from the cameras, so the correction can be chosen from the cameras alone.
 
-An episode also ends when `remaining` reaches zero, and with reason `simulator_unstable` if the physics breaks down and the joint readings stop being physical. Slow down and avoid pressing the arms into the table when that happens.
+An episode ends when `remaining` reaches zero. In the Train pool, the harness checks the settled garment and joint readings before showing the first frame. If that start is invalid, it restarts the simulator and retries the same request without spending another episode or attempt. Wait for `observe()` or `reset()` to return. Recovery takes wall time.
+
+If joint readings become invalid after a command, the attempt counts and ends with `simulator_unstable`. The harness discards queued commands and restarts the simulator before the next episode. Choose the next start with `reset()` as usual. Reusing a start preserves its settings. The settled cloth can still shift slightly.
 
 A session may give you multiple episodes and multiple garment starts:
 

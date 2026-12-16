@@ -27,7 +27,10 @@ class Robot:
 
     def observe(self):
         """Current paused frame, with each gripper's modelled pose and the time left."""
-        return self._annotate(self._post("/actor/observe", {}))
+        while True:
+            obs = self._post("/actor/observe", {"follow_restarts": True})
+            if not obs.get("pending_observation"):
+                return self._annotate(obs)
 
     def reset(self, same_start=False, category=None, garment_index=None, demo=None, practice_start=None,
               *, variation=None):

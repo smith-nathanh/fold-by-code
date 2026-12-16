@@ -146,6 +146,12 @@ class Session:
             self.varied_starts = len(self.tasks) > 1
         self.max_attempts_per_start = max_attempts_per_start
         self.task = dict(ep_idx=0, stop_on_success=True)
+        # Pooled Train runs use the practice supervisor, including clean
+        # controls and demos. Held-out evaluation has its own recovery loop.
+        self.guard_train = self.practice_pool is not None and expose_checks
+        if self.guard_train:
+            self.task["check_placement"] = True
+        self.restart_requested = None
         self._apply_task(0)
         # For diagnosis only: let the actor name the next episode's garment pose.
         self.choose_pose = choose_pose
@@ -255,6 +261,7 @@ class Session:
 
     def _apply_task(self, index):
         spec = self.tasks[index]
+        self.placement_checked = False
         self.task["garment_name"] = spec["garment"]
         self.task["garment_type"] = spec["kind"]
         self.task["seed"] = int(spec.get("seed", 0))
@@ -419,7 +426,9 @@ class Session:
                     row["demo"] = cur["demo"]
             if self.expose_checks and self.checks is not None:
                 row["checks_passed"] = list(self.checks["passed"])
-            if self.archive:
+            # On restart exhaustion record the infrastructure failure in
+            # the log, without adding an unusable start to the dataset.
+            if self.archive and not (self.restart_requested and self.steps == 0):
                 meta = self._record_trace(self.trace.publish, row, cur, self.scene)
                 if meta:
                     self.archive.add(meta, cur, self.trace.folder)
@@ -445,6 +454,34 @@ class Session:
 
     def finish(self, reason):
         self.finish_episode(reason, session_over=True)
+
+    def _reject_placement(self, error):
+        # No observation or action yet. Leave this episode open so the
+        # supervisor can replay the exact same task on a fresh process.
+        self.record(event="placement_rejected", episode=self.episode,
+                    start_index=self.start_index, start_attempt=self.start_attempt,
+                    reason=error)
+        self.restart_requested = "simulator_invalid_placement"
+        return {"stop": True}
+
+    def _stop_if_unstable(self, joints):
+        if not isinstance(joints, (list, tuple)) or len(joints) != 12:
+            invalid = [{"index": None, "value": "expected 12 joint readings"}]
+        else:
+            invalid = [{"index": i, "value": str(x)} for i, x in enumerate(joints)
+                       if type(x) not in (int, float) or not -MAX_JOINT_READING <= x <= MAX_JOINT_READING]
+        if not invalid:
+            return False
+        self.trace.capture_warnings()
+        self.trace.invalid = invalid
+        self.record(event="instability", episode=self.episode, **self.trace.summary()["instability"])
+        if self.steps or not self.guard_train:
+            # Once an action has been issued, keep the attempt and its
+            # diagnostics. Never play the rest of the chunk after divergence.
+            self.finish_episode("simulator_unstable")
+        if self.guard_train and not self.ended:
+            self.restart_requested = "simulator_unstable"
+        return True
 
     def status(self):
         reason = self.ended if (self.ended and self.episode_ended == "reset") else self.episode_ended
@@ -573,8 +610,15 @@ class Session:
                             or not 0 <= wanted <= latest):
                         raise ValueError("an existing reset episode is required")
                     return self._wait_for_reset(wanted, data)
-                if not self.changed.wait_for(lambda: self.frame or self.episode_ended, self.timeout):
+                # Preflight waits for the first observation before the actor
+                # can request resets. Renew its HTTP wait on each recovery.
+                restarts = self.sim_restarts
+                follow = self.guard_train and data.get("follow_restarts") is True
+                if not self.changed.wait_for(lambda: self.frame or self.episode_ended
+                                              or (follow and self.sim_restarts != restarts), self.timeout):
                     raise TimeoutError("no simulator observation arrived")
+                if self.frame is None and self.episode_ended is None:
+                    return {"pending_observation": True}
                 if self.frame is None:
                     obs = self.status()
                 else:
@@ -830,12 +874,15 @@ class Session:
                     "steps": self.steps,
                     "episode_ended": self.episode_ended,
                     "restarting": self.restarting_sim,
+                    "restart_requested": self.restart_requested,
                     "awaiting_first_frame_s": awaiting,
                 }
             if path == "/sim_restarting":
                 if self.ended:
                     return {"ended": self.ended, "restarting": False}
                 self.sim_restarts += 1
+                self.restart_requested = None
+                self.placement_checked = False
                 reason = data.get("reason") or "simulator_restarting"
                 self.record(event="sim_restarting", episode=self.episode,
                             start_index=self.start_index, start_attempt=self.start_attempt,
@@ -873,6 +920,14 @@ class Session:
                 raise ValueError("bridge already assigned to another simulator")
             if path == "/ping":
                 return {}
+            # LeHome ignores /reset's reply and can immediately send /infer
+            # and /next_task. Quarantine this process until the supervisor
+            # kills it and acknowledges the restart under the same lock.
+            if self.restart_requested:
+                if path == "/next_task":
+                    return {"shutdown": True}
+                if path in ("/reset", "/infer", "/update_check_status"):
+                    return {"stop": True}
             if path == "/next_task":
                 self.session = session  # May block below while the actor chooses a new start.
                 if self.restarting_sim:
@@ -955,6 +1010,11 @@ class Session:
             if path == "/reset":
                 if data.get("train_variant") != self.task.get("train_variant"):
                     raise ValueError("simulator did not confirm the requested Train variation")
+                if self.guard_train:
+                    error = data.get("placement_error", "missing_placement_check")
+                    if error is not None:
+                        return self._reject_placement(error)
+                    self.placement_checked = True
                 if self.practice_pool is not None:
                     garment_info = data.get("garment_info") or {}
                     poses = garment_info.get("object_initial_pose") if isinstance(garment_info, dict) else None
@@ -966,6 +1026,15 @@ class Session:
                             augmentation_info=data.get("augmentation_info"))
                 return {}
             if path in ("/infer", "/update_check_status"):
+                if self.guard_train:
+                    if self.episode_ended:
+                        return {"stop": True}
+                    if not self.placement_checked:
+                        return self._reject_placement("missing_placement_check")
+                    # Validate before counting a frame, saving a score, or
+                    # accepting success on LeHome's separate final callback.
+                    if self._stop_if_unstable(data.get("observation.state")):
+                        return {"stop": True}
                 names = dict(check_status="check_status", check_distances="check_distances",
                              joints="observation.state", effort="joint_effort")
                 seen = {name: data[key] for name, key in names.items() if key in data}
@@ -1005,14 +1074,7 @@ class Session:
                     self.record(event="frame_error", error=repr(error))
                     self.frames = None
             joints = data["observation.state"]
-            if not all(math.isfinite(x) and abs(x) <= MAX_JOINT_READING for x in joints):
-                # The physics diverged. Stop now; the rest of the chunk would be
-                # played into a broken simulation and the readings mean nothing.
-                self.trace.capture_warnings()
-                self.trace.invalid = [{"index": i, "value": str(x)} for i, x in enumerate(joints)
-                                      if not math.isfinite(x) or abs(x) > MAX_JOINT_READING]
-                self.record(event="instability", episode=self.episode, **self.trace.summary()["instability"])
-                self.finish_episode("simulator_unstable")
+            if not self.guard_train and self._stop_if_unstable(joints):
                 return {"stop": True}
             snapshot = {
                 "step": self.steps,

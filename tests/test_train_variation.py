@@ -1,6 +1,7 @@
 """Exercise both sides of the Train-only reset protocol without an Isaac host."""
 import io
 import json
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from types import SimpleNamespace
@@ -33,12 +34,139 @@ def practice(mode="shape", **kwargs):
 
 def run_one(session):
     task = dict(session.handle("/next_task", {}))
-    session.handle("/reset", dict(train_variant=task.get("train_variant"),
+    session.handle("/reset", dict(train_variant=task.get("train_variant"), placement_error=None,
                                   garment_info={"object_initial_pose": {"Garment": POSE}}))
     session.pending.append([0.] * 12)
     for _ in range(2):
         session.handle("/infer", observation())
     return task
+
+
+class GuardedResetTest(unittest.TestCase):
+    def test_invalid_placement_replays_same_task_before_any_actor_observation(self):
+        session = practice()
+        task = dict(session.handle("/next_task", {}))
+        self.assertTrue(task["check_placement"])
+        receipt = dict(train_variant=task["train_variant"], placement_error="outside_workspace")
+        self.assertEqual(session.handle("/reset", receipt), {"stop": True})
+        # The upstream loop ignores /reset's result and continues posting.
+        for path in ("/infer", "/update_check_status", "/reset"):
+            self.assertEqual(session.handle(path, observation()), {"stop": True})
+        self.assertEqual(session.handle("/next_task", {}), {"shutdown": True})
+        self.assertIsNone(session.frame)
+        self.assertFalse(session.trace.scores)
+        self.assertEqual(session.history, [])
+        self.assertEqual(session.steps, 0)
+        self.assertNotIn('"progress"', session.log.getvalue())
+        self.assertIn('"outside_workspace"', session.log.getvalue())
+        reason = session.handle("/sim_health", {})["restart_requested"]
+        self.assertEqual(reason, "simulator_invalid_placement")
+        self.assertTrue(session.handle("/sim_restarting", {"reason": reason})["replay_episode"])
+        self.assertIsNone(session.handle("/sim_health", {})["restart_requested"])
+        self.assertEqual(run_one(session), task)
+        self.assertEqual((session.episode, session.start_index, session.start_attempt), (0, 0, 0))
+        self.assertEqual([(x["steps"], x["reason"]) for x in session.history], [(1, "budget")])
+        self.assertEqual(session.practice_seed_step, 1)
+
+    def test_no_unchecked_frame_on_missing_or_skipped_clean_reset(self):
+        for skipped in (False, True):
+            session = practice("off")
+            self.assertTrue(session.handle("/next_task", {})["check_placement"])
+            if not skipped:
+                session.handle("/reset", {})
+            self.assertEqual(session.handle("/infer", observation()), {"stop": True})
+            self.assertEqual(session.restart_requested, "simulator_invalid_placement")
+            self.assertIsNone(session.last_observation)
+            self.assertEqual(session.history, [])
+
+    def test_exhausted_recovery_returns_error_without_a_training_record(self):
+        with TemporaryDirectory() as tmp:
+            session = practice("off", experience=Path(tmp))
+            session.handle("/next_task", {})
+            session.handle("/reset", {"placement_error": "not_on_table"})
+            session.handle("/sim_exited", {"reason": session.restart_requested})
+            status = session.handle("/actor/observe", {})
+            self.assertEqual(status["reason"], "simulator_invalid_placement")
+            self.assertEqual((status["episodes_left"], status["targets_issued"]), (0, 0))
+            self.assertFalse(list(Path(tmp).glob("*/meta.json")))
+
+    def test_invalid_frame_zero_is_replayed_without_publishing_or_charging(self):
+        session = practice("off")
+        task = dict(session.handle("/next_task", {}))
+        session.handle("/reset", {"placement_error": None})
+        bad = {**observation(), "observation.state": [float("nan")] * 12}
+        self.assertEqual(session.handle("/infer", bad), {"stop": True})
+        self.assertEqual(session.restart_requested, "simulator_unstable")
+        self.assertEqual(session.last_usable_episode, -1)
+        self.assertFalse(session.history)
+        self.assertNotIn('"progress"', session.log.getvalue())
+        self.assertTrue(session.handle("/sim_restarting", {})["replay_episode"])
+        self.assertFalse(session.trace.invalid)
+        self.assertEqual(run_one(session), task)
+
+    def test_instability_counts_once_and_new_process_serves_the_requested_demo(self):
+        for endpoint in ("/infer", "/update_check_status"):
+            with self.subTest(endpoint=endpoint), ThreadPoolExecutor(2) as workers:
+                session = Session(NAMES[0], KIND, 0, 600, io.StringIO(), episodes=3, timeout=3,
+                                  train_variation="shape", practice_pool=POOL, expose_checks=True,
+                                  demos={KIND: {NAMES[1]: [dict(pose=POSE, actions=[])]}})
+                robot = Robot()
+                robot._post = session.handle
+                task = session.handle("/next_task", {})
+                session.handle("/reset", dict(train_variant=task["train_variant"], placement_error=None))
+                sample = {**observation(), "check_status": [False]}
+                first = workers.submit(session.handle, "/infer", sample)
+                frame = robot.observe()
+                session.handle("/actor/submit", {"frame": frame["frame"], "targets": [[0.] * 12] * 3})
+                self.assertIn("actions", first.result(timeout=1))
+                bad = {**observation(), "observation.state": [0.] * 11 + [4.1]}
+                self.assertEqual(session.handle(endpoint, bad), {"stop": True})
+                self.assertFalse(session.pending)
+                self.assertEqual(session.last_usable_episode, 0)
+                self.assertEqual(session.restart_requested, "simulator_unstable")
+                self.assertEqual(session.history[0]["checks_passed"], [False])
+                self.assertEqual(robot.observe()["reason"], "simulator_unstable")
+                reset = workers.submit(robot.reset, garment_index=1, demo=0)
+                with session.changed:
+                    self.assertTrue(session.changed.wait_for(lambda: session.next_wanted, 1))
+                self.assertEqual(session.handle("/next_task", {}), {"shutdown": True})
+                self.assertEqual(session.episode, 0)
+                reply = session.handle("/sim_restarting", {"reason": session.restart_requested})
+                self.assertFalse(reply["replay_episode"])
+                demo = dict(session.handle("/next_task", {}))
+                self.assertEqual(demo["garment_name"], NAMES[1])
+                self.assertEqual(demo["initial_pose"], POSE)
+                self.assertNotIn("train_variant", demo)
+                self.assertTrue(demo["check_placement"])
+                # Even a replacement simulator must pass the placement check.
+                session.handle("/reset", {"placement_error": "not_on_table"})
+                self.assertFalse(reset.done())
+                self.assertTrue(session.handle("/sim_restarting", {})["replay_episode"])
+                self.assertEqual(session.handle("/next_task", {}), demo)
+                session.handle("/reset", {"placement_error": None})
+                final = workers.submit(session.handle, "/infer", sample)
+                try:
+                    frame = reset.result(timeout=2)
+                    self.assertEqual((frame["episode"], frame["start_attempt"], frame["step"]), (1, 0, 0))
+                    self.assertNotIn("placement_error", frame)
+                    self.assertEqual([(x["steps"], x["reason"]) for x in session.history],
+                                     [(1, "simulator_unstable")])
+                finally:
+                    with session.changed:
+                        session.finish("done")
+                self.assertEqual(final.result(timeout=1), {"stop": True})
+
+    def test_last_action_bearing_trial_needs_no_replacement(self):
+        session = practice("off")
+        session.episodes = 1
+        session.handle("/next_task", {})
+        session.handle("/reset", {"placement_error": None})
+        session.pending.append([0.] * 12)
+        session.handle("/infer", observation())
+        session.handle("/infer", {**observation(), "observation.state": [float("inf")] * 12})
+        self.assertEqual(session.ended, "simulator_unstable")
+        self.assertIsNone(session.restart_requested)
+        self.assertEqual(session.handle("/next_task", {}), {"shutdown": True})
 
 
 class TrainVariationTest(unittest.TestCase):
@@ -150,8 +278,9 @@ class TrainVariationTest(unittest.TestCase):
 
 
 class LoaderTest(unittest.TestCase):
+    @patch("foldkit.train_garment.park_arms")
     @patch("foldkit.train_garment.write_rest_layer", return_value=[8., 9.])
-    def test_rebuild_before_reset_and_revert_to_demo(self, write):
+    def test_rebuild_before_reset_and_revert_to_demo(self, write, _park):
         def original(name, version):
             return SimpleNamespace(asset_path=f"/{name}.usd", visual_usd_paths=[name],
                                    success_distance=[7., 8.])
