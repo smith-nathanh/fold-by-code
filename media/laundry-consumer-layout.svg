@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1232" height="814" viewBox="0 0 1232 814" role="img" aria-labelledby="title description">
+  <title id="title">Proposed YAM laundry station, top view</title>
+  <desc id="description">Unvalidated 160 by 70 cm tabletop. A basket on the left and stacking pad on the right flank an 88 cm central folding zone. Blue and amber disks show nominal reach at a 4 cm pinch height. Hatching shows the intersection. A separate handoff target lies at 16 cm height.</desc>
+  <defs>
+    <!-- 6.8 pixels per cm, origin (544,238) inside table. Positive y runs down. -->
+    <clipPath id="table"><rect width="1088" height="476"/></clipPath>
+    <clipPath id="left"><circle cx="306" cy="34" r="364.48"/></clipPath>
+    <pattern id="overlap" width="11" height="11" patternUnits="userSpaceOnUse">
+      <rect width="11" height="11" fill="#afe3d3"/>
+      <path d="M-1 1L1 -1M0 11L11 0M10 12L12 10" stroke="#438e82" stroke-width="1.4"/>
+    </pattern>
+    <pattern id="grid" width="68" height="68" patternUnits="userSpaceOnUse">
+      <path d="M0 68V0H68" fill="none" stroke="white" stroke-width="2" opacity=".72"/>
+    </pattern>
+    <style>
+      text{font-family:Arial,Helvetica,sans-serif;fill:#193242;font-size:22px}
+      .sub{font-size:19px;fill:#42586b}
+      .name{font-size:26px;font-weight:700;text-anchor:middle}
+      .mount{font-size:20px;font-weight:bold;fill:white;text-anchor:middle}
+    </style>
+  </defs>
+  <rect width="1232" height="814" fill="#fcfdfd"/>
+  <text x="72" y="47" style="font-size:17px;letter-spacing:2px;fill:#226d65;font-weight:700">CONSUMER CONCEPT   /   YAM</text>
+  <text x="1160" y="47" text-anchor="end" class="sub">Geometry sketch  ·  Unvalidated</text>
+  <text x="72" y="101" style="font-size:40px;font-weight:bold">Basket to stack</text>
+  <text x="1160" y="99" text-anchor="end">160 × 70 cm tabletop   /   Top view</text>
+  <g transform="translate(72 144)">
+    <g clip-path="url(#table)">
+      <rect width="1088" height="476" fill="#e8edf1"/>
+      <circle cx="306" cy="34" r="364.48" fill="#b2daf0"/>
+      <circle cx="782" cy="34" r="364.48" fill="#f8d6aa"/>
+      <circle cx="782" cy="34" r="364.48" fill="url(#overlap)" clip-path="url(#left)"/>
+      <rect width="1088" height="476" fill="url(#grid)"/>
+      <circle cx="306" cy="34" r="364.48" fill="none" stroke="#2074a0" stroke-width="3"/>
+      <circle cx="782" cy="34" r="364.48" fill="none" stroke="#b5641e" stroke-width="3"/>
+      <path d="M244.8 272V476M843.2 272V476" fill="none" stroke="#80929f" stroke-width="2" stroke-dasharray="6 8"/>
+    </g>
+    <g fill="none" stroke="#25495c" stroke-width="2.5">
+      <rect width="1088" height="476"/>
+      <rect width="244.8" height="272" rx="19"/>
+      <rect x="843.2" width="244.8" height="272" rx="8"/>
+    </g>
+    <g text-anchor="middle">
+      <text x="122.4" y="126" class="name">Basket</text>
+      <text x="122.4" y="160" class="sub">36 × 40 cm</text>
+      <text x="965.6" y="126" class="name">Stack</text>
+      <text x="965.6" y="160" class="sub">36 × 40 cm</text>
+      <text x="544" y="385" class="name">Folding zone</text>
+      <text x="544" y="419" class="sub">88 × 70 cm</text>
+    </g>
+    <circle cx="306" cy="34" r="23" fill="#126892" stroke="white" stroke-width="3"/>
+    <circle cx="782" cy="34" r="23" fill="#a85a15" stroke="white" stroke-width="3"/>
+    <text x="306" y="41" class="mount">L</text>
+    <text x="782" y="41" class="mount">R</text>
+    <path d="M544 170V230" stroke="#1b3344" stroke-width="2.5"/>
+    <circle cx="544" cy="170" r="10" fill="#172d45" stroke="white" stroke-width="4"/>
+    <rect x="398" y="228" width="292" height="48" rx="10" fill="#fff" stroke="#39586f" stroke-width="1.5"/>
+    <text x="544" y="259" text-anchor="middle" style="font-size:20px;font-weight:bold">Handoff target  ·  z = 16 cm</text>
+  </g>
+  <g transform="translate(72 662)">
+    <rect width="25" height="21" rx="3" fill="#b2daf0"/><text x="36" y="19">Left arm</text>
+    <rect x="180" width="25" height="21" rx="3" fill="#f8d6aa"/><text x="216" y="19">Right arm</text>
+    <rect x="375" width="25" height="21" rx="3" fill="url(#overlap)"/><text x="411" y="19">Overlap</text>
+    <text x="1088" y="19" text-anchor="end" class="sub">Outer limits at 4 cm · no collision checks</text>
+    <path d="M0 50H1088" stroke="#cad4dc" stroke-width="1.5"/>
+    <text y="96" class="sub">Vertical grasp   /   53.6 cm nominal radius per arm</text>
+    <text x="1088" y="96" text-anchor="end" class="sub">Mounts 70 cm apart   /   18 cm risers</text>
+  </g>
+</svg>

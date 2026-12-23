@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="1400" height="710" viewBox="0 0 1400 710" role="img" aria-labelledby="title desc">
+  <title id="title">Previous industrial layout for two UR10e arms</title>
+  <desc id="desc">Historical reference only. Top views of the 2.4 by 1 metre station. The nominal common reach across the table midline falls from 1.53 metres at table height to 0.24 metres at 1.10 metres above it.</desc>
+  <style>
+    text{font-family:Arial,Helvetica,sans-serif;fill:#193242;font-size:20px}
+    .head,.metric{font-size:25px;font-weight:700}
+    .caption{fill:#435d6d;font-size:19px}
+    .label{font-size:20px;font-weight:700;text-anchor:middle}
+    .base{font-size:16px;fill:white;font-weight:700;text-anchor:middle}
+  </style>
+  <defs>
+    <!-- 250 px per metre. Table origin (300,125), upward positive Y. -->
+    <clipPath id="work"><rect width="600" height="250"/></clipPath>
+    <pattern id="grid" width="25" height="25" patternUnits="userSpaceOnUse">
+      <path d="M0 25V0H25" fill="none" stroke="#fff" stroke-opacity=".56" stroke-width="1.25"/>
+    </pattern>
+    <g id="station">
+      <path d="M125 0V250M475 0V250" stroke="#425e6a" stroke-width="1.5" stroke-dasharray="4 6"/>
+      <rect x="125" y="0" width="350" height="250" fill="none"/>
+      <rect x="1" y="75" width="123" height="150" rx="12" stroke="#25495c" stroke-width="2" fill="none"/>
+      <rect x="490" y="100" width="95" height="100" rx="8" stroke="#25495c" stroke-width="2" fill="none"/>
+      <text x="62.5" y="163" class="label">Basket</text>
+      <text x="537.5" y="163" class="label">Stack</text>
+      <text x="300" y="39" class="label">Work area</text>
+      <rect width="600" height="250" fill="none" stroke="#193242" stroke-width="2.5"/>
+      <circle cx="200" cy="275" r="17" fill="#126892"/>
+      <circle cx="400" cy="275" r="17" fill="#a85a15"/>
+      <text x="200" y="281" class="base">L</text><text x="400" y="281" class="base">R</text>
+      <text x="300" y="281" class="caption" text-anchor="middle">Arm bases</text>
+    </g>
+  </defs>
+  <rect width="1400" height="710" fill="#fbfcfd"/>
+  <text x="64" y="41" style="font-size:17px;font-weight:700;fill:#91521a;letter-spacing:2px">PREVIOUS INDUSTRIAL LAYOUT  /  UR10e</text>
+  <text x="64" y="94" style="font-size:40px;font-weight:700">Shared reach narrows as the arms lift</text>
+  <text x="1336" y="91" text-anchor="end" class="caption">Top view   ·   2.40 × 1.00 m station</text>
+  <path d="M64 116H1336M700 144V553M64 584H1336" fill="none" stroke="#c5cfd5" stroke-width="1.5"/>
+  <g transform="translate(64 204)">
+    <text class="head" y="-47">Tabletop   /   0.00 m</text>
+    <text class="caption" y="-16">Horizontal radius per arm  ·  1.31 m</text>
+    <clipPath id="low"><circle cx="200" cy="275" r="327.553"/></clipPath>
+    <g clip-path="url(#work)">
+      <rect width="600" height="250" fill="#e5e8eb"/>
+      <circle cx="200" cy="275" r="327.553" fill="#afd9ed"/>
+      <circle cx="400" cy="275" r="327.553" fill="#f8d3a0"/>
+      <circle cx="400" cy="275" r="327.553" fill="#71cbb2" clip-path="url(#low)"/>
+      <rect width="600" height="250" fill="url(#grid)"/>
+      <circle cx="200" cy="275" r="327.553" fill="none" stroke="#18729d" stroke-width="2.5"/>
+      <circle cx="400" cy="275" r="327.553" fill="none" stroke="#a85a15" stroke-width="2.5"/>
+      <path d="M0 125H600" stroke="#193242" stroke-width="1.4" stroke-dasharray="6 6"/>
+      <path d="M108.8115 116v18m0 -9h382.377m0 -9v18" stroke="#112f3b" stroke-width="4" fill="none"/>
+    </g>
+    <use xlink:href="#station"/>
+    <text x="300" y="349" class="metric" text-anchor="middle">1.53 m shared at the table midline</text>
+  </g>
+  <g transform="translate(736 204)">
+    <text class="head" y="-47">High lift   /   +1.10 m</text>
+    <text class="caption" y="-16">Horizontal radius per arm  ·  0.80 m</text>
+    <clipPath id="high"><circle cx="200" cy="275" r="198.828"/></clipPath>
+    <g clip-path="url(#work)">
+      <rect width="600" height="250" fill="#e5e8eb"/>
+      <circle cx="200" cy="275" r="198.828" fill="#afd9ed"/>
+      <circle cx="400" cy="275" r="198.828" fill="#f8d3a0"/>
+      <circle cx="400" cy="275" r="198.828" fill="#71cbb2" clip-path="url(#high)"/>
+      <rect width="600" height="250" fill="url(#grid)"/>
+      <circle cx="200" cy="275" r="198.828" fill="none" stroke="#18729d" stroke-width="2.5"/>
+      <circle cx="400" cy="275" r="198.828" fill="none" stroke="#a85a15" stroke-width="2.5"/>
+      <path d="M0 125H600" stroke="#193242" stroke-width="1.4" stroke-dasharray="6 6"/>
+      <path d="M269.491 116v18m0 -9h61.018m0 -9v18" stroke="#112f3b" stroke-width="4" fill="none"/>
+    </g>
+    <use xlink:href="#station"/>
+    <text x="300" y="349" class="metric" text-anchor="middle">0.24 m shared at the table midline</text>
+  </g>
+  <g transform="translate(64 609)">
+    <rect width="23" height="18" rx="3" fill="#afd9ed"/><text x="34" y="16">Left arm</text>
+    <rect x="174" width="23" height="18" rx="3" fill="#f8d3a0"/><text x="208" y="16">Right arm</text>
+    <rect x="367" width="23" height="18" rx="3" fill="#71cbb2"/><text x="401" y="16">Both arms</text>
+    <rect x="570" width="23" height="18" rx="3" fill="#e5e8eb"/><text x="604" y="16">Beyond reach</text>
+    <path d="M850 0v18m0 -9h42m0 -9v18" stroke="#112f3b" stroke-width="3" fill="none"/>
+    <text x="906" y="16">Shared width at y = 0</text>
+    <text y="66" class="caption">Nominal outer limits for vertical 0.20 m tools. Joint limits, blind spots, collisions and clearance require separate checks.</text>
+  </g>
+</svg>

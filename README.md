@@ -1,5 +1,7 @@
 # fold-by-code
 
+For the separate two-arm laundry research project, see [the tabletop laundry folder brief](LAUNDRY.md). It covers the basket-to-stack workflow, lightweight hardware candidates and simulation plan.
+
 Can a coding agent write a Python program that folds clothes it has never seen? During practice, the agent experiments with two SO-101 robot arms and three cameras in the [LeHome Challenge](https://github.com/lehome-official/lehome-challenge) simulator. At evaluation time, its program runs on its own.
 
 ## How the agent controls the robot

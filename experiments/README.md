@@ -21,3 +21,11 @@ Chronological record of experiments building and evaluating coding-agent garment
 | [E009](E009-trousers-from-e007a.md) | Two trouser-only rounds from E007a's library, with scorer readings and trouser demonstrations in practice | `claude-fable-5-2` + zero-shot Dev verifier | `pant_long` **0/8** then **1/8** on Dev (\$8.22). Diagnosis: the simulator graded trousers on 7 conditions vs the competition's 4 (rescoring old Dev runs: `3/64` → `6/64`); dominant Dev failure is the near-leg ankle not reaching the waistband; landmarks mapped from the asset files |
 | [E010](E010-fable-from-scratch.md) | From an empty `work/` again, with official trouser scoring, the conditions and landmarks in `TASK.md`, per-trial Dev readings and all 500 demonstrations | `claude-fable-5-2` + zero-shot Dev verifier | Round 5 reached **25/32 (78.1%)** on Dev, including **7/8 long trousers**. Round 6 paused after 30/48 practice episodes, before Dev. **\$31.88** total model spend. |
 | [E011](E011-codex-local.md) | From scratch with local Codex and remote Train simulation | `codex-local` + frozen Dev verifier | Prepared, unlaunched. One round of 48 Train episodes and 32 Dev starts planned. |
+
+## Laundry simulation
+
+[Two-shirt basket extraction](basket-extraction.md) compares NeDO and Newton VBD on the CPU, independently of LeHome. NeDO made one clean transfer in five dropped loads and three in five prepared starts. Watch both solvers on the same drop (local `media/basket-drop.mp4`).
+
+[Reference extraction controller](extraction-controller.md) compares a depth-guided pinch with force feedback against the fixed motion on 20 unseen two-shirt drops. It also records clean training demonstrations on separate loads.
+
+[Cloth settling rerun](extraction-settling.md) revisits those same 20 loads with more solver iterations during the drop. All 20 pass the initial strain screen. Clean guided transfers rise from 7 to 10 and controlled transfers fall from 15 to 12. The motion audit highlights limitations of the block gripper.
