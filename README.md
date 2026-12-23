@@ -29,6 +29,27 @@ The agent builds its program in `work/`. The evaluator runs it with `python -m w
 |---|---|
 | ![Autonomous 329-step long-sleeve top fold](media/top-long-fold-329steps.gif) | ![Autonomous 479-step long trousers fold](media/pant-long-fold-479steps.gif) |
 
+## Results and data splits
+
+In [E011](experiments/E011-codex-local.md), Codex started with an empty repository. Its round 2 policy achieved our best Dev score, **30/32 (93.75%)**. We then ran it and Ilia Larchenko's [released policy](https://huggingface.co/IliaLarchenko/lehome_sim) on the same 200 Test placements, with one attempt and up to 600 robot steps per placement.
+
+| Policy | Shorts | Long trousers | Short-sleeved tops | Long-sleeved tops | Test |
+|---|---:|---:|---:|---:|---:|
+| E011 round 2 | 45/50 | 28/50 | 16/50 | 48/50 | **137/200 (68.5%)** |
+| Larchenko BC+RL | 46/50 | 32/50 | 33/50 | 49/50 | **160/200 (80.0%)** |
+
+Short-sleeved tops accounted for 17 of the 23 extra folds. These scores are for our [matched Test comparison](experiments/E011-codex-local.md#matched-test-comparison). The two policies had different training exposure, and the official LeHome evaluation also included private garments.
+
+The 48 public LeHome garments are split by garment identity, with equal numbers from each of the four categories.
+
+| Split | Garments | Starts | How we use it |
+|---|---:|---|---|
+| [Train](splits/train.json) | 20 | Sampled during practice | The agent develops and tests its policy. |
+| [Dev](splits/dev.json) | 8 | 4 per garment (32) | The agent receives feedback between rounds. |
+| [Test](splits/test.json) | 20 | 10 per garment (200) | We evaluate the final frozen policy once. |
+
+Test includes 12 garments from LeHome's `Seen` set held out of practice and all 8 public `Unseen` garments. Dev uses the same one-attempt, 600-step limit as Test.
+
 For full experiment write-ups and results, see [experiments/](experiments/README.md).
 
 ## What the agent sees (isolated workspace)
@@ -93,7 +114,7 @@ This exercises the HTTP bridge, in-place multi-garment practice pool & category 
 
 | Harness | Where the coding agent runs | Authentication |
 |---|---|---|
-| [`codex-local`](#local-codex-with-remote-physics) | Your Mac, with the simulator on SkyPilot | Local Codex CLI signed in with ChatGPT |
+| [`codex-local`](#local-codex-with-remote-physics) | Local machine, with the simulator on SkyPilot | Local Codex CLI signed in with ChatGPT |
 | `codex` | SkyPilot VM | `OPENAI_API_KEY` |
 | `rho-agent`, `claude-code`, `gemini-cli` | SkyPilot VM | Provider API key for the selected model |
 
@@ -145,7 +166,7 @@ The researcher can also [generate variations from recorded depth](TASK.md#train-
 
 ### Practice and evaluation budgets
 
-`scripts/autoresearch.py` has independent `--train-budget` and `--dev-budget` limits, both defaulting to 600 actions per episode. Its legacy `--budget` flag affects Train only. For a single job, `scripts/submit-practice.py --budget` sets that job's limit. E011 explicitly sets both limits to 600.
+`scripts/autoresearch.py` has independent `--train-budget` and `--dev-budget` limits, both defaulting to 600 actions per episode. Its legacy `--budget` flag affects Train only. For a single job, `scripts/submit-practice.py --budget` sets that job's limit. A `codex-local` round allows 142 minutes of Codex time across all attempts, excluding setup, transfers and Dev scoring.
 
 Every allocated Train episode still costs one slot. See `practice-*/train-summary.json` for a session and `<run>/round-NN-train.json` for a round, including resumed local sessions.
 
@@ -160,22 +181,23 @@ The report also flags unfinished episodes and missing evidence. Incomplete logs 
 
 ### Local Codex with remote physics
 
-Use `--harness codex-local` to let `codex exec` write and test the folding policy directly. It uses your ChatGPT allowance and bypasses rho-agent. The simulator, robot, and authoritative `work/` Git checkout stay on the GPU VM. Dev runs the frozen policy independently.
+With `--harness codex-local`, `codex exec` runs on your machine using your ChatGPT login. Codex writes and tests the policy directly during Train. The simulator and policy repository stay on the SkyPilot VM. Dev runs the frozen Python program independently.
 
-**Setup.** Run `uv sync --locked` and check that `codex login status` reports ChatGPT. Use a current Codex CLI, rsync, and the project's SkyPilot installation at `~/.local/share/uv/tools/skypilot/bin/python`. Live practice requires noninteractive SSH to the SkyPilot alias `laundry-practice`. Keep the Mac awake and connected throughout practice.
-
-**Preview a new experiment** from the repo root. Choose a fresh run directory to start with an empty policy. Reusing a run directory resumes its recorded state.
+Use a current Codex CLI signed in with ChatGPT, SSH, rsync and a configured SkyPilot environment. Run `uv sync --locked` from the repository root, then preview a round with a fresh run directory.
 
 ```sh
 uv run --locked python scripts/autoresearch.py --dry-run \
   --harness codex-local --run-dir results/my-codex-run \
   --train-split splits/train.json --dev-split splits/dev.json \
-  --episodes 48 --train-budget 600 --dev-budget 600 --max-rounds 1
+  --episodes 48 --max-rounds 1
 ```
 
-Removing `--dry-run` submits paid GPU jobs and consumes Codex allowance. A Codex round has 142 researcher minutes shared across all attempts, including resumes. Only the local Codex process time counts, rounded up to whole seconds per attempt. Setup, offline pauses between attempts, result transfer and Dev scoring are excluded. API dollar caps do not limit this mode. Omit `--env-file` and `--harness-cmd`. For a local readiness check with 500 demonstrations, run `uv run --locked python scripts/e011.py`. See the [E011 guide](experiments/E011-codex-local.md) for the separate smoke test, logs and quota recovery.
+Remove `--dry-run` to launch. Practice uses your Codex allowance and both phases incur GPU charges. To continue after round 1, reuse the run directory and set `--max-rounds 2`.
 
-**Access and persistence.** Local shell commands run in temporary scratch space with network access disabled. They can read the Python runtime, project virtual environment, minimal system files and downloaded snapshots. A separate trusted [MCP adapter](foldkit/local_tools.py) handles SSH without forwarding the SSH agent. It exposes four tools to Codex.
+<details>
+<summary>Local sandbox and remote tools</summary>
+
+Local shell commands run in temporary scratch space with network access disabled. They can read the Python runtime, project virtual environment, minimal system files and downloaded snapshots. A separate trusted [MCP adapter](foldkit/local_tools.py) handles SSH without forwarding the SSH agent. It exposes four tools to Codex.
 
 | Tool | What it does |
 |---|---|
@@ -184,7 +206,9 @@ Removing `--dry-run` submits paid GPU jobs and consumes Codex allowance. A Codex
 | `download` | Copy a remote file into a read-only local snapshot |
 | `upload` | Send a local file to the matching remote path under `work/` or `scratch/` |
 
-Only the remote `work/` policy is eligible for evaluation. Commit changes there before handover. The launcher discards local scratch when the session ends.
+Only the remote `work/` policy is eligible for evaluation. The launcher discards local scratch when the session ends.
+
+</details>
 
 ### Experiment data
 
@@ -202,6 +226,6 @@ The simulator uses the pinned LeHome fork revision `5ea947ed83abf414180f4c503dbb
 
 ## Related work
 
-- **LeHome Challenge & BC+RL baseline:** [LeHome Challenge](https://github.com/lehome-official/lehome-challenge) and Ilia Larchenko's winning specialist policy ([write-up](https://ilialarchenko.com/projects/lehome2026/#results), [code](https://github.com/IliaLarchenko/lehome_solution), [checkpoint](https://huggingface.co/IliaLarchenko/lehome_sim): 79.63% overall — 93.5% shorts, 80.5% long pants, 74.5% long-sleeved tops, 70.0% short-sleeved tops).
+- **LeHome Challenge & BC+RL baseline.** Ilia Larchenko's [winning policy](https://ilialarchenko.com/projects/lehome2026/#results) scored 79.63% on the official [LeHome Challenge](https://github.com/lehome-official/lehome-challenge) evaluation, with 93.5% on shorts, 80.5% on long pants, 74.5% on long-sleeved tops and 70.0% on short-sleeved tops. We used the released [code](https://github.com/IliaLarchenko/lehome_solution) and [checkpoint](https://huggingface.co/IliaLarchenko/lehome_sim) for our [Test comparison](#results-and-data-splits).
 - **Robot-use & coding agents as robot controllers:** [OpenRUA](https://github.com/terminalworld/OpenRUA) (*Robot-Use Agents Are Zero-Shot Visuomotor Policies*), [Embodied First Exam (EFE)](https://github.com/mll-lab-nu/embodied-first-exam), and [Robocurve's Codex vs. Inspect Robots comparison](https://robocurve.org/blog/codex-vs-inspect-robots/), which explore giving terminal coding agents direct camera/depth file access and Python robot control rather than single-action tool calls.
 - **Iterative code-as-policy & agentic skill synthesis:** Related research exploring LLMs writing, debugging, and evolving executable robot control code across trials includes ASPIRE, SEAR, HexaShell, and Apple's AMP.
