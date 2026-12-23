@@ -7,6 +7,8 @@ PROJECT=fincolqwen
 HERE="$(cd "$(dirname "$0")" && pwd)"
 OUT="$HERE/../../results/clothdojo-trial"
 ZONES="us-central1-a us-central1-b us-central1-c us-east1-b us-east1-c us-east1-d us-east4-a us-east4-c us-west1-a us-west1-b us-west1-c"
+ZONES="$ZONES asia-east1-a asia-east1-b asia-east1-c asia-south1-a asia-south1-b asia-south1-c europe-west1-b europe-west1-c europe-west2-a europe-west2-b europe-west3-a europe-west3-b europe-west4-a europe-west4-b europe-west4-c northamerica-northeast1-b northamerica-northeast1-c northamerica-northeast2-a northamerica-northeast2-b"
+SEARCH_SECONDS=21600   # keep looking for an L4 this long, one sweep every 10 minutes
 create=(gcloud compute instances create "$NAME" --project "$PROJECT"
   --machine-type g2-standard-12 --maintenance-policy TERMINATE
   --image-family common-cu129-ubuntu-2204-nvidia-580 --image-project deeplearning-platform-release
@@ -30,16 +32,22 @@ case "${1:-plan}" in
     [ -z "$(g instances list --filter="name=$NAME" --format="value(name)")" ] || { echo "$NAME already exists." >&2; exit 1; }
     log=$(mktemp)
     z=
+    deadline=$((SECONDS+SEARCH_SECONDS))
+    while [ -z "$z" ] && [ $SECONDS -lt $deadline ]; do
+    echo "Sweep $(date +%H:%M:%S)"
     for candidate in $ZONES; do
+      [ $SECONDS -lt $deadline ] || break
       echo "Trying $candidate"
       if "${create[@]}" --zone "$candidate" 2>&1 | tee "$log"; then z=$candidate; break; fi
       # Only a stockout moves on. Any other error stops here.
       grep -qE "ZONE_RESOURCE_POOL_EXHAUSTED|does not have enough resources" "$log" || exit 1
     done
+    [ -n "$z" ] || sleep 600
+    done
     [ -n "$z" ] || { echo "No L4 available. Nothing was created."; exit 1; }
     ready=
-    for _ in $(seq 30); do
-      if g ssh "$NAME" --zone "$z" --quiet --command "nvidia-smi -L" 2>/dev/null; then ready=1; break; fi
+    for _ in $(seq 60); do
+      if g ssh "$NAME" --zone "$z" --quiet --ssh-flag="-o ConnectTimeout=10" --command "nvidia-smi -L" 2>/dev/null; then ready=1; break; fi
       sleep 10
     done
     if [ -z "$ready" ]; then

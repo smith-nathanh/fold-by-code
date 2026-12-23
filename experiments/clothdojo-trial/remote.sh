@@ -6,7 +6,7 @@ REV=ba4cf0b87eec09e4fe49a8f65042a48e9c3f92c8
 RUN_LIMIT=25m
 cd "$HOME"
 exec > >(tee -a trial.log) 2>&1
-status() { echo "$1" > status; echo "== $1 $(date -u +%H:%M:%S)"; }
+status() { echo "$1" > "$HOME/status"; echo "== $1 $(date -u +%H:%M:%S)"; }
 finish() {
   code=$?
   [ $code = 0 ] && status DONE || status "FAILED($code)"
@@ -14,21 +14,32 @@ finish() {
   sudo shutdown -h +20 || true
 }
 trap finish EXIT
+sudo shutdown -c 2>/dev/null || true   # clear a shutdown left by an earlier failed attempt
 status INSTALL
 nvidia-smi
 export PATH="$HOME/.local/bin:$PATH"
 sudo apt-get update -qq
-sudo apt-get install -y -qq git git-lfs patch ffmpeg libgl1 libegl1 libglib2.0-0 >/dev/null
-command -v uv >/dev/null || python3 -m pip install --user --break-system-packages -q uv || python3 -m pip install --user -q uv
+sudo apt-get install -y -qq python3-pip git git-lfs patch ffmpeg libgl1 libegl1 libglib2.0-0 >/dev/null
+command -v uv >/dev/null || python3 -m pip install --user -q uv
 if [ ! -d ClothDojo ]; then
   GIT_LFS_SKIP_SMUDGE=1 git clone -q --filter=blob:none https://github.com/clothdojo/clothdojo.github.io.git ClothDojo
 fi
 cd ClothDojo
 git checkout -q "$REV"
+uv --version
 uv python install 3.11
 [ -x .venv/bin/python ] || uv venv --seed --python 3.11 .venv
 status DOWNLOAD
-bash scripts/download.sh flatten &
+fetch() {
+  # Hugging Face allows 500 anonymous API calls per 5 minutes. Plain HTTP avoids
+  # one call per file. Finished files are kept, so a retry only fetches the rest.
+  for attempt in 1 2 3 4; do
+    HF_HUB_DISABLE_XET=1 timeout 30m bash scripts/download.sh flatten && return 0
+    echo "download attempt $attempt failed"; [ $attempt = 4 ] || sleep 310
+  done
+  return 1
+}
+fetch > "$HOME/download.log" 2>&1 &
 download=$!
 timeout 40m bash scripts/setup.sh
 wait $download
@@ -60,4 +71,4 @@ grep -q '^ATTACH_OPENNESS_THRESHOLD = -1.0$' $flag
 trial friction-only
 git checkout -q -- $flag
 kill $monitor
-cp "$HOME/gpu.csv" "$HOME/trial.log" "$HOME/results/"
+cp "$HOME/gpu.csv" "$HOME/trial.log" "$HOME/download.log" "$HOME/results/"
