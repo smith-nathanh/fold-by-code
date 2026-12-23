@@ -86,6 +86,10 @@ def _pants(points, marks, f):
     return result
 
 
+class MeshDistortion(ValueError):
+    """The proposed deformation violates a face or edge constraint."""
+
+
 def _check_faces(points, changed, triangles):
     faces = np.asarray(triangles)
     if (faces.ndim != 2 or faces.shape[1] != 3 or len(faces) == 0
@@ -101,11 +105,11 @@ def _check_faces(points, changed, triangles):
     # Reject flipped or collapsed faces and excessive local distortion,
     # including where the sleeve and torso stretches meet.
     if np.any(np.sum(n * m, axis=1) <= 0):
-        raise ValueError("degenerate or flipped triangle")
+        raise MeshDistortion("degenerate or flipped triangle")
     area, new_area = np.linalg.norm(n, axis=1), np.linalg.norm(m, axis=1)
     if (np.any(new_edge < 0.6 * edge) or np.any(new_edge > 1.5 * edge)
             or np.any(new_area < 0.5 * area) or np.any(new_area > 1.8 * area)):
-        raise ValueError("excessive local cloth distortion")
+        raise MeshDistortion("excessive local cloth distortion")
 
 
 def deform_garment(points, check_points, kind, factors, success_distance, triangles=None):
@@ -117,11 +121,18 @@ def deform_garment(points, check_points, kind, factors, success_distance, triang
     1.0. A taper below 1 narrows the leg openings. Preserve the original
     simulator init_scale since size is already applied to the points.
     """
+    return _deform(points, check_points, kind, factors, success_distance, triangles,
+                   proportion_limit=0.1)
+
+
+def _deform(points, check_points, kind, factors, success_distance, triangles, *, proportion_limit):
+    """Shared math for the simulator and offline range checks. Keep the live limit fixed."""
     f = dict.fromkeys(factor_names(kind), 1.0)
     for key, value in factors.items():
+        limit = 0.1 if key == "size" else proportion_limit
         if (key not in f or isinstance(value, bool)
                 or not isinstance(value, (int, float, np.integer, np.floating))
-                or not 0.9 <= value <= 1.1):
+                or not 1 - limit <= value <= 1 + limit):
             raise ValueError(f"invalid {kind} variation factor {key!r}")
         f[key] = float(value)
     p = np.asarray(points, dtype=float)
