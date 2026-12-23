@@ -1,23 +1,8 @@
 """Ideal RGB-D observations. Depth is optical-axis distance in metres, zero for missing."""
-from dataclasses import dataclass
 import numpy as np
 
+from .extraction.worker import Camera
 from .yam_render import surfaces, draw
-
-
-@dataclass(frozen=True)
-class Camera:
-    rgb: np.ndarray
-    depth: np.ndarray
-    intrinsics: np.ndarray
-    world_from_camera: np.ndarray
-
-    def points(self, u, v):
-        z = self.depth[v, u]
-        uv1 = np.stack(np.broadcast_arrays(u, v, 1.), axis=-1)
-        rays = uv1 @ np.linalg.inv(self.intrinsics).T
-        p = (rays*z[..., None]) @ self.world_from_camera[:3, :3].T
-        return np.where((z > 0)[..., None], p + self.world_from_camera[:3, 3], np.nan)
 
 
 def clip(tris, colors, near):

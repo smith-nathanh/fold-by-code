@@ -1,0 +1,81 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 960 400" role="img">
+<title>Pad normal force at matched closure, 10 and 20 mm mesh</title>
+<rect width="960" height="400" fill="#f7f8fb"/>
+<g font-family="system-ui,sans-serif" font-size="13" fill="#243249">
+<text x="34" y="35" font-size="21" font-weight="600">Does a finer mesh change the squeeze?</text>
+<text x="34" y="62">Normal force per pad (N) during closure</text>
+<path d="M510 27 h32" stroke="#ac540e" stroke-width="3"/>
+<text x="550" y="32">Rest area, 20 mm</text>
+<path d="M735 27 h32" stroke="#ac540e" stroke-width="3" stroke-dasharray="6 4"/>
+<text x="775" y="32">Rest area, 10 mm</text>
+<path d="M510 51 h32" stroke="#13689c" stroke-width="3"/>
+<text x="550" y="56">Projected area, 20 mm</text>
+<path d="M735 51 h32" stroke="#13689c" stroke-width="3" stroke-dasharray="6 4"/>
+<text x="775" y="56">Projected area, 10 mm</text>
+<text x="58" y="102" font-size="16" font-weight="600">1 layer</text>
+<path d="M58 326 h254" stroke="#d6dee8"/>
+<text x="39" y="330">0</text>
+<path d="M58 288 h254" stroke="#d6dee8"/>
+<text x="39" y="292">1</text>
+<path d="M58 250 h254" stroke="#d6dee8"/>
+<text x="39" y="254">2</text>
+<path d="M58 212 h254" stroke="#d6dee8"/>
+<text x="39" y="216">3</text>
+<path d="M58 174 h254" stroke="#d6dee8"/>
+<text x="39" y="178">4</text>
+<path d="M58 136 h254" stroke="#d6dee8"/>
+<text x="39" y="140">5</text>
+<text x="58.00" y="349" text-anchor="middle">0</text>
+<text x="121.50" y="349" text-anchor="middle">0.6</text>
+<text x="185.00" y="349" text-anchor="middle">1.2</text>
+<text x="248.50" y="349" text-anchor="middle">1.8</text>
+<text x="312.00" y="349" text-anchor="middle">2.4</text>
+<polyline points="68.58,325.71 89.75,323.22 121.50,314.87 185.00,282.35 312.00,136.77" fill="none" stroke="#ac540e" stroke-width="3"/>
+<polyline points="68.58,325.92 89.75,325.30 121.50,323.17 185.00,314.61 312.00,274.84" fill="none" stroke="#ac540e" stroke-width="3" stroke-dasharray="6 4"/>
+<polyline points="68.58,325.67 89.75,323.00 121.50,313.98 185.00,277.93 312.00,133.74" fill="none" stroke="#13689c" stroke-width="3"/>
+<polyline points="68.58,325.67 89.75,323.00 121.50,313.98 185.00,277.93 312.00,133.74" fill="none" stroke="#13689c" stroke-width="3" stroke-dasharray="6 4"/>
+<text x="360" y="102" font-size="16" font-weight="600">2 layers</text>
+<path d="M360 326 h254" stroke="#d6dee8"/>
+<text x="341" y="330">0</text>
+<path d="M360 288 h254" stroke="#d6dee8"/>
+<text x="341" y="292">1</text>
+<path d="M360 250 h254" stroke="#d6dee8"/>
+<text x="341" y="254">2</text>
+<path d="M360 212 h254" stroke="#d6dee8"/>
+<text x="341" y="216">3</text>
+<path d="M360 174 h254" stroke="#d6dee8"/>
+<text x="341" y="178">4</text>
+<path d="M360 136 h254" stroke="#d6dee8"/>
+<text x="341" y="140">5</text>
+<text x="360.00" y="349" text-anchor="middle">0</text>
+<text x="423.50" y="349" text-anchor="middle">0.6</text>
+<text x="487.00" y="349" text-anchor="middle">1.2</text>
+<text x="550.50" y="349" text-anchor="middle">1.8</text>
+<text x="614.00" y="349" text-anchor="middle">2.4</text>
+<polyline points="370.58,325.77 391.75,323.81 423.50,317.18 487.00,292.02 614.00,185.73" fill="none" stroke="#ac540e" stroke-width="3"/>
+<polyline points="370.58,325.92 391.75,325.26 423.50,323.13 487.00,315.68 614.00,280.84" fill="none" stroke="#ac540e" stroke-width="3" stroke-dasharray="6 4"/>
+<polyline points="370.58,325.77 391.75,323.97 423.50,317.88 487.00,293.99 614.00,197.48" fill="none" stroke="#13689c" stroke-width="3"/>
+<polyline points="370.58,325.74 391.75,323.70 423.50,316.81 487.00,289.30 614.00,181.88" fill="none" stroke="#13689c" stroke-width="3" stroke-dasharray="6 4"/>
+<text x="662" y="102" font-size="16" font-weight="600">4 layers</text>
+<path d="M662 326 h254" stroke="#d6dee8"/>
+<text x="643" y="330">0</text>
+<path d="M662 288 h254" stroke="#d6dee8"/>
+<text x="643" y="292">1</text>
+<path d="M662 250 h254" stroke="#d6dee8"/>
+<text x="643" y="254">2</text>
+<path d="M662 212 h254" stroke="#d6dee8"/>
+<text x="643" y="216">3</text>
+<path d="M662 174 h254" stroke="#d6dee8"/>
+<text x="643" y="178">4</text>
+<path d="M662 136 h254" stroke="#d6dee8"/>
+<text x="643" y="140">5</text>
+<text x="662.00" y="349" text-anchor="middle">0</text>
+<text x="725.50" y="349" text-anchor="middle">0.6</text>
+<text x="789.00" y="349" text-anchor="middle">1.2</text>
+<text x="852.50" y="349" text-anchor="middle">1.8</text>
+<text x="916.00" y="349" text-anchor="middle">2.4</text>
+<polyline points="672.58,325.87 693.75,324.80 725.50,320.87 789.00,306.37 916.00,261.18" fill="none" stroke="#ac540e" stroke-width="3"/>
+<polyline points="672.58,325.93 693.75,325.38 725.50,323.50 789.00,315.99 916.00,285.51" fill="none" stroke="#ac540e" stroke-width="3" stroke-dasharray="6 4"/>
+<polyline points="672.58,325.88 693.75,324.89 725.50,321.57 789.00,308.46 916.00,268.40" fill="none" stroke="#13689c" stroke-width="3"/>
+<polyline points="672.58,325.84 693.75,324.53 725.50,320.11 789.00,302.62 916.00,237.90" fill="none" stroke="#13689c" stroke-width="3" stroke-dasharray="6 4"/>
+<text x="480" y="383" text-anchor="middle">Closure past nominal contact (mm)</text></g></svg>

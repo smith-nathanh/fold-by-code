@@ -28,6 +28,14 @@
 
 The table, all garments, velocities, contacts and accumulated stack persist through the episode. No attaching cloth to fingers, resetting between stages, automatic flattening, teleporting or deleting garments. Retries and handoffs are real actions. A tabletop pile is a useful second loading condition. The first complete test starts with a basket.
 
+## Extraction benchmark
+
+[Practice and evaluation guide](tasks/laundry/extraction/README.md) · [Controller brief](tasks/laundry/extraction/TASK.md)
+
+The first coding-agent benchmark asks both YAM arms to remove exactly one of two loose shirts. A controller may use either or both arms. We score separation, grip through the rim crossing, and geometry separately. Only successful practice transfers supply demonstration candidates.
+
+**Training export is paused.** The v1 practice pickup passed the task checks but the gripper reported only 0.045 N during a hold requiring 0.244 N. Keep the VBD task frozen for controller development. Use the [physics comparison](experiments/yam-fidelity/README.md) and [CPU validation suite](tasks/laundry/fidelity/README.md) before accepting any trajectory. MuJoCo still drives the arms in all station comparisons. The [2,000 Hz pad study](experiments/yam-fidelity/pads/README.md) reproduced single-layer force across meshes. The [cloth-on-cloth study](experiments/yam-fidelity/sheets/README.md) passed all 16 flat multilayer grips. Both station transfers still failed the hold-force audit. Test sewn folds and drape before scaling up.
+
 ## Why coding agents
 
 Human demonstration time is scarce. We maintain the simulator, cameras, actuator interface, scoring, replay and data export. Coding agents can work independently on controllers, generate demonstrations and learn from failed attempts. A controller receives camera observations, proprioception and physically available feedback. Keep garment identities, mesh state and grading data private to the evaluator. Do not let policy edits change the test.

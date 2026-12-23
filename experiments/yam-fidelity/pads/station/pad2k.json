@@ -1,0 +1,130 @@
+{
+  "backend": "nedo-pad",
+  "iterations": 32,
+  "epsilon": 0.01,
+  "seed": 1001,
+  "wall_seconds": 3145.6605039578862,
+  "source_sha256": "787a88444c48a22b42e23697b9d8fa654ee7b7cc9a1d12483f8a1f09eefa4e1e",
+  "physics_hz": 2000,
+  "replay_sha256": "4695f0e7d30637a53b3312f17100d3a614c4747b0ebdbd07b3096606d9770c70",
+  "differing_fields": [
+    "qpos",
+    "ctrl",
+    "xyz",
+    "wrench",
+    "site",
+    "peak",
+    "right_site",
+    "qvel",
+    "actuator_force"
+  ],
+  "start": [
+    "basket",
+    "basket"
+  ],
+  "end": [
+    "basket",
+    "work_surface"
+  ],
+  "landed": [
+    1
+  ],
+  "retained": [],
+  "initially_contained": true,
+  "released": true,
+  "separated": false,
+  "frames": 21600,
+  "duration_s": 10.8,
+  "geometry_stride": 1,
+  "buffers_clear": true,
+  "arm_contact_steps": 0,
+  "pinch_ms": [
+    288.5,
+    0.0
+  ],
+  "clearance_mm": 4.72108268737793,
+  "items": [
+    {
+      "peak_edge_ratio": 1.3062924146652222,
+      "peak_p99_abs_strain": 0.13725265860557556,
+      "max_center_height_mm": 32.91865539550781,
+      "pinch_ms": [
+        0.0,
+        0.0
+      ],
+      "clearance_mm": null,
+      "peak_strain_s": 3.5195000000003427
+    },
+    {
+      "peak_edge_ratio": 1.4888646602630615,
+      "peak_p99_abs_strain": 0.1704803854227066,
+      "max_center_height_mm": 237.8263397216797,
+      "pinch_ms": [
+        288.5,
+        0.0
+      ],
+      "clearance_mm": 4.72108268737793,
+      "peak_strain_s": 3.7520000000004203
+    }
+  ],
+  "peak_edge_ratio": 1.4888646602630615,
+  "peak_p99_abs_strain": 0.1704803854227066,
+  "inter_crossing_frames": 0,
+  "inter_max_crossings": 0,
+  "inter_first_crossing_frame": null,
+  "self_crossing_frames": 0,
+  "self_max_crossings": 0,
+  "self_first_crossing_frame": null,
+  "box_intrusion_mm": 0.0,
+  "capsule_intrusion_mm": 0.0,
+  "controlled": false,
+  "geometry_ok": false,
+  "success": false,
+  "free_hold": {
+    "weight_N": 0.24203231146606413,
+    "expected_load_N": 0.2456987725015124,
+    "reported_load_N": 0.2015073986033404,
+    "residual_weight_fraction": 0.18258460463601428,
+    "mean_min_jaw_force_N": 5.047586854218227,
+    "min_jaw_force_std_N": 0.3513633792901138,
+    "vertical_load_std_N": 0.8947938130053741,
+    "half_sum_force_norms_N": 5.880405909384146,
+    "mean_gap_mm": 12.506555433546884,
+    "gap_range_mm": 0.15820926722267745
+  },
+  "force_ok": false,
+  "audit_success": false,
+  "hold_quarters": [
+    {
+      "weight_N": 0.24203231146606413,
+      "expected_load_N": 0.22909607036655705,
+      "reported_load_N": 0.2471117405221979,
+      "residual_weight_fraction": 0.07443497955506184
+    },
+    {
+      "weight_N": 0.24203231146606413,
+      "expected_load_N": 0.2519336835665204,
+      "reported_load_N": 0.33936335587582606,
+      "residual_weight_fraction": 0.36123140658252295
+    },
+    {
+      "weight_N": 0.24203231146606413,
+      "expected_load_N": 0.23210233938175964,
+      "reported_load_N": 0.10957093717049199,
+      "residual_weight_fraction": 0.5062605131895708
+    },
+    {
+      "weight_N": 0.24203231146606413,
+      "expected_load_N": 0.2696629966912125,
+      "reported_load_N": 0.1099835608448457,
+      "residual_weight_fraction": 0.6597442914920714
+    }
+  ],
+  "xy_margin_mm": [
+    204.62148666381836,
+    213.52616548538205
+  ],
+  "final_top_mm": 204.71498107910156,
+  "lower_max_z_mm": 131.43125915527344,
+  "lower_at_or_above_rim_ms": 356.0
+}

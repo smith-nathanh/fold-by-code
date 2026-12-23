@@ -1,0 +1,98 @@
+{
+  "backend": "nedo",
+  "iterations": 8,
+  "epsilon": 0.01,
+  "seed": 1001,
+  "wall_seconds": 255.6356978751719,
+  "source_sha256": "787a88444c48a22b42e23697b9d8fa654ee7b7cc9a1d12483f8a1f09eefa4e1e",
+  "replay_sha256": "88ade1da5cc5d81206da5d92381ca8be9072f513e1eea6df3ceb376e48e770ad",
+  "differing_fields": [
+    "qpos",
+    "ctrl",
+    "xyz",
+    "wrench",
+    "site",
+    "peak",
+    "right_site",
+    "qvel",
+    "actuator_force"
+  ],
+  "start": [
+    "basket",
+    "basket"
+  ],
+  "end": [
+    "basket",
+    "work_surface"
+  ],
+  "landed": [
+    1
+  ],
+  "retained": [
+    0
+  ],
+  "initially_contained": true,
+  "released": true,
+  "separated": true,
+  "frames": 5400,
+  "duration_s": 10.8,
+  "geometry_stride": 1,
+  "buffers_clear": true,
+  "arm_contact_steps": 0,
+  "pinch_ms": [
+    290,
+    0
+  ],
+  "clearance_mm": 4.81569766998291,
+  "items": [
+    {
+      "peak_edge_ratio": 1.2684015035629272,
+      "peak_p99_abs_strain": 0.13424348831176758,
+      "max_center_height_mm": 24.012588500976562,
+      "pinch_ms": [
+        0,
+        0
+      ],
+      "clearance_mm": null,
+      "peak_strain_s": 3.511999999999835
+    },
+    {
+      "peak_edge_ratio": 1.2292509078979492,
+      "peak_p99_abs_strain": 0.15209506452083588,
+      "max_center_height_mm": 225.0498046875,
+      "pinch_ms": [
+        290,
+        0
+      ],
+      "clearance_mm": 4.81569766998291,
+      "peak_strain_s": 3.765999999999807
+    }
+  ],
+  "peak_edge_ratio": 1.2684015035629272,
+  "peak_p99_abs_strain": 0.15209506452083588,
+  "inter_crossing_frames": 0,
+  "inter_max_crossings": 0,
+  "inter_first_crossing_frame": null,
+  "self_crossing_frames": 0,
+  "self_max_crossings": 0,
+  "self_first_crossing_frame": null,
+  "box_intrusion_mm": 0.0,
+  "capsule_intrusion_mm": 0.0,
+  "controlled": true,
+  "geometry_ok": false,
+  "success": false,
+  "free_hold": {
+    "weight_N": 0.24203231146606413,
+    "expected_load_N": 0.23495991655722975,
+    "reported_load_N": 0.17067819384625746,
+    "residual_weight_fraction": 0.26559149198550447,
+    "mean_min_jaw_force_N": 3.9242406327341564,
+    "min_jaw_force_std_N": 0.21525956550274503,
+    "vertical_load_std_N": 2.594167325412101,
+    "half_sum_force_norms_N": 5.037359948562633,
+    "mean_gap_mm": 10.162179355624586,
+    "gap_range_mm": 0.23604823101552352
+  },
+  "force_ok": false,
+  "audit_success": false
+}

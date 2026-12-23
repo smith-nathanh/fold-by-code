@@ -1,0 +1,14 @@
+{
+  "captures": {
+    "787a88444c48a22b42e23697b9d8fa654ee7b7cc9a1d12483f8a1f09eefa4e1e": {
+      "benchmark": "yam-extraction-v1",
+      "seed": 1001,
+      "policy_sha256": "4fc0e75c4821b34906fc249a4a607a9c656107a80994de1e2638f92fb3a96f51",
+      "index": 0,
+      "force_ok": false,
+      "contact_ok": false,
+      "convergence_ok": false,
+      "replay_ok": false
+    }
+  }
+}

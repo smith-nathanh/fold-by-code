@@ -41,12 +41,20 @@ def balance(data, indices, split):
 
     Only valid for a freely suspended item with no other contacts.
     """
-    faces = data["faces"]
-    faces = faces[faces[:, 0] >= split]
-    tri = data["rest"][faces]
-    area = .5*np.linalg.norm(np.cross(tri[:, 1]-tri[:, 0], tri[:, 2]-tri[:, 0]), axis=1)
-    masses = np.zeros(len(data["rest"]))
-    np.add.at(masses, faces, .20*area[:, None]/3)
+    if "particle_mass" in data:
+        masses = np.asarray(data["particle_mass"], dtype=float).copy()
+        if (masses.shape != (len(data["rest"]),) or not 0 <= split < len(masses)
+                or not np.isfinite(masses).all() or (masses[split:] <= 0).any()):
+            raise ValueError("invalid suspended particle masses")
+        masses[:split] = 0.
+    else:
+        # Legacy YAM captures used uniform 0.20 kg/m² cloth.
+        faces = data["faces"]
+        faces = faces[faces[:, 0] >= split]
+        tri = data["rest"][faces]
+        area = .5*np.linalg.norm(np.cross(tri[:, 1]-tri[:, 0], tri[:, 2]-tri[:, 0]), axis=1)
+        masses = np.zeros(len(data["rest"]))
+        np.add.at(masses, faces, .20*area[:, None]/3)
     weight = 9.81*masses.sum()
     dt = data["time"][1]-data["time"][0]
     xyz = data["xyz"]

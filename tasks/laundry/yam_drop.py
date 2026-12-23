@@ -8,12 +8,17 @@ from .yam_cloth import Episode
 from .yam_policy import transfer, edge_transfer
 
 
-def run(seed, iterations, policy=transfer):
+def settle(seed, iterations, **physics):
     start = [[-.32, .03, .27, .095, 0.], [*PARK, .095, 0.]]
     load = [(r, f, x+np.array([-.62, -.15, .01], np.float32))
             for r, f, x in garments(seed, drop=True)]
-    episode = Episode(start, load, iterations)
+    episode = Episode(start, load, iterations, **physics)
     episode.move(.6, start)
+    return episode
+
+
+def run(seed, iterations, policy=transfer):
+    episode = settle(seed, iterations)
     view = episode.observe()
     actions = policy(view)
     print("proposed pick", actions[1][1][0], flush=True)

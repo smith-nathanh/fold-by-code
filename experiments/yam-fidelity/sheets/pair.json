@@ -1,0 +1,33 @@
+{
+  "source_sha256": "787a88444c48a22b42e23697b9d8fa654ee7b7cc9a1d12483f8a1f09eefa4e1e",
+  "backend": "nedo-layers",
+  "physics_hz": 2000,
+  "iterations": 64,
+  "epsilon": 0.01,
+  "seed": 1001,
+  "recorded": {
+    "replay_sha256": "e59c28146c5d451962c81fa027f2d9c92aea5bb97e8449767bfa359f0c1880c7",
+    "lower_motion": {
+      "first_10mm_rise_s": 3.8915,
+      "first_at_rim_s": null,
+      "peak_s": 4.3755,
+      "peak_mm": 117.11263656616211,
+      "min_rim_margin_mm": 2.887363433837886,
+      "max_vertices_at_rim": 0
+    }
+  },
+  "identical_settle_ticks": 1200,
+  "verified_commands_per_run": 21600,
+  "changed_500hz_ticks": 5100,
+  "replanned": {
+    "replay_sha256": "e0bb0dc9818fa92ec260446b349ee4ea864d0c019219b0e7eb092296e05b0b83",
+    "lower_motion": {
+      "first_10mm_rise_s": 3.7485,
+      "first_at_rim_s": null,
+      "peak_s": 4.349,
+      "peak_mm": 112.1811494231224,
+      "min_rim_margin_mm": 7.8188505768775896,
+      "max_vertices_at_rim": 0
+    }
+  }
+}

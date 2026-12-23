@@ -1,5 +1,15 @@
 # Laundry simulation
 
+## Dual YAM extraction benchmark
+
+[CPU cloth validation](fidelity/README.md) · [Solver comparison](../../experiments/yam-fidelity/README.md)
+
+The benchmark is for controller development. Training export requires an independent physics review. No capture currently qualifies.
+
+[Run the benchmark and local Codex harness](extraction/README.md) for
+100 practice loads and 20 held-out two-shirt loads. The [controller
+contract](extraction/TASK.md) describes observations and motion limits.
+
 ## Dual YAM basket-to-stack trial
 
 [Watch the 5× preview](../../media/yam-basket-to-bay-preview.mp4) · [Full replay](../../media/yam-basket-to-bay.mp4) · [Audit](../../experiments/yam-basket-to-bay.json) · [Project brief](../../LAUNDRY.md)

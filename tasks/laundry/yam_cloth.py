@@ -1,4 +1,4 @@
-"""CPU co-simulation of MuJoCo YAM dynamics and Newton VBD garments."""
+"""CPU co-simulation of MuJoCo YAM dynamics and Newton cloth."""
 import os
 os.environ["CUDA_VISIBLE_DEVICES"] = ""
 
@@ -11,12 +11,13 @@ from .yam_vbd import pose, inertia_tensor
 from .yam import station, PICK, PARK
 from .yam_motion import Arms, interpolate
 from .scene import garments
+from .fidelity.backend import add_panel, build
 
 
 class Cloth:
     """Exchange actual link poses and reaction wrenches at each physics tick."""
 
-    def __init__(self, arms, meshes, detection_gap=.007):
+    def __init__(self, arms, meshes, detection_gap=.007, *, backend='vbd', epsilon=.01, iterations=8):
         wp.init()
         wp.set_device("cpu")
         m, d = arms.m, arms.d
@@ -42,28 +43,16 @@ class Cloth:
         points, rest, triangles = [], [], []
         self.offsets = [0]
         for vertices, faces, xyz in meshes:
-            b.add_cloth_mesh(pos=wp.vec3(), rot=wp.quat_identity(), scale=1., vel=wp.vec3(),
-                             vertices=vertices, indices=faces.flatten().tolist(), density=.20,
-                             tri_ke=80., tri_ka=100., tri_kd=.0002, edge_ke=.00025,
-                             edge_kd=.00001, particle_radius=.005)
+            add_panel(b, vertices, faces)
             points.append(xyz)
             rest.append(vertices)
             triangles.append(faces+self.offsets[-1])
             self.offsets.append(self.offsets[-1]+len(vertices))
         self.rest = np.vstack(rest)
         self.faces = np.vstack(triangles)
-        b.color(include_bending=True)
-        model = b.finalize(device="cpu")
-        model.soft_contact_ke, model.soft_contact_kd, model.soft_contact_mu = 1400., 0., .8
+        model, self.solver = build(b, backend, iterations, epsilon=epsilon, detection_gap=detection_gap)
+        self.particle_mass = model.particle_mass.numpy().copy()
         self.bodies = model.shape_body.numpy()+1
-        pipeline = newton.CollisionPipeline(model, soft_contact_gap=.005, soft_contact_max=8192,
-                                            enable_rigid_soft_full_surface_contact=True)
-        self.solver = newton.solvers.SolverVBD(
-            model, iterations=8, particle_enable_tile_solve=False,
-            particle_enable_self_contact=True, particle_self_contact_margin=.005,
-            particle_self_contact_gap=detection_gap, particle_topological_contact_filter_threshold=0,
-            particle_vertex_contact_buffer_size=96, particle_edge_contact_buffer_size=128,
-            integrate_with_external_rigid_solver=True, collision_pipeline=pipeline)
         self.state, self.out, self.control = model.state(), model.state(), model.control()
         self.solver.reset(self.state)
         self.initial = np.vstack(points).copy()
@@ -124,13 +113,22 @@ def pilot(close=True, count=1, iterations=32):
 class Episode:
     """One persistent station. Only observe() and Cartesian actions cross the policy boundary."""
 
-    def __init__(self, start, meshes, iterations=32, *, detection_gap=.007):
+    def __init__(self, start, meshes, iterations=32, *, detection_gap=.007, backend="vbd",
+                 epsilon=.01, warmup_iterations=8, physics_hz=500):
         if iterations < 1:
             raise ValueError("iterations must be positive")
         self.iterations = iterations
+        self.backend, self.epsilon = backend, epsilon
+        self.warmup_iterations = warmup_iterations
         self.command = np.asarray(start, dtype=float).copy()
-        self.arms = Arms(station(), self.command)
-        self.cloth = Cloth(self.arms, meshes, detection_gap)
+        if physics_hz not in (500, 1000, 2000):
+            raise ValueError("unsupported station frequency")
+        model = station()
+        model.opt.timestep = 1/physics_hz
+        self.physics_hz = physics_hz
+        self.arms = Arms(model, self.command)
+        self.cloth = Cloth(self.arms, meshes, detection_gap, backend=backend,
+                           epsilon=epsilon, iterations=warmup_iterations)
         self.frames = []
 
     def observe(self):
@@ -157,7 +155,7 @@ class Episode:
     def _step(self, cmd):
         arms, cloth = self.arms, self.cloth
         d = arms.d
-        cloth.solver.iterations = self.iterations if d.time >= .55 else 8
+        cloth.solver.iterations = self.iterations if d.time >= .55 else self.warmup_iterations
         arms.step(cmd)
         xyz = cloth.step(arms)
         self.command = cmd.copy()
@@ -182,15 +180,19 @@ class Episode:
         state = np.empty(mj.mj_stateSize(a.m, spec))
         mj.mj_getState(a.m, a.d, state, spec)
         return dict(zip(self.fields, map(np.asarray, zip(*self.frames)), strict=True),
+                    backend=self.backend, epsilon=self.epsilon, warmup_iterations=self.warmup_iterations,
+                    physics_hz=self.physics_hz,
                     detection_gap=self.cloth.solver.particle_self_contact_gap,
                     initial=self.cloth.initial, integration=state, particle_velocity=self.cloth.state.particle_qd.numpy().copy(),
-                    rest=self.cloth.rest,
+                    rest=self.cloth.rest, particle_mass=self.cloth.particle_mass.copy(),
                     faces=self.cloth.faces, iterations=self.iterations, offsets=np.array(self.cloth.offsets))
 
 
     @classmethod
     def resume(cls, recording, *, allow_legacy=False):
         """Branch from a captured station tick, preserving history and velocities."""
+        if str(recording.get("backend", "vbd")) != "vbd":
+            raise ValueError("NeDO optimizer history is not checkpointed. Replay from the initial drop.")
         if "integration" not in recording and not allow_legacy:
             raise ValueError("legacy recording lacks integration state")
         arrays = {key: recording[key] for key in cls.fields}
@@ -200,7 +202,13 @@ class Episode:
         meshes = [(rest[i:j], faces[(faces[:, 0] >= i) & (faces[:, 0] < j)]-i, initial[i:j])
                   for i, j in zip(offsets[:-1], offsets[1:])]
         episode = cls(arrays["command"][-1], meshes, int(recording["iterations"]),
-                      detection_gap=float(recording.get("detection_gap", .007)))
+                      detection_gap=float(recording.get("detection_gap", .007)),
+                      epsilon=float(recording.get("epsilon", .01)),
+                      warmup_iterations=int(recording.get("warmup_iterations", 8)),
+                      physics_hz=int(recording.get("physics_hz", 500)))
+        if "particle_mass" in recording and not np.array_equal(
+                recording["particle_mass"], episode.cloth.particle_mass):
+            raise ValueError("checkpoint particle masses differ from the reconstructed model")
         episode.frames = list(zip(*arrays.values(), strict=True))
         a, c = episode.arms, episode.cloth
         d = a.d

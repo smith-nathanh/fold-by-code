@@ -1,0 +1,88 @@
+{
+  "backend": "vbd",
+  "iterations": 8,
+  "epsilon": 0.01,
+  "seed": 1001,
+  "wall_seconds": 681.4724852500949,
+  "source_sha256": "787a88444c48a22b42e23697b9d8fa654ee7b7cc9a1d12483f8a1f09eefa4e1e",
+  "replay_sha256": "9eb655c711ca0642fd14f1813db9bb618e07fb56d7bad1814a84100ba6f3ad57",
+  "differing_fields": [],
+  "start": [
+    "basket",
+    "basket"
+  ],
+  "end": [
+    "basket",
+    "work_surface"
+  ],
+  "landed": [
+    1
+  ],
+  "retained": [
+    0
+  ],
+  "initially_contained": true,
+  "released": true,
+  "separated": true,
+  "frames": 5400,
+  "duration_s": 10.8,
+  "geometry_stride": 1,
+  "buffers_clear": true,
+  "arm_contact_steps": 0,
+  "pinch_ms": [
+    290,
+    0
+  ],
+  "clearance_mm": 4.851125240325928,
+  "items": [
+    {
+      "peak_edge_ratio": 1.119941234588623,
+      "peak_p99_abs_strain": 0.1190745159983635,
+      "max_center_height_mm": 20.354631423950195,
+      "pinch_ms": [
+        0,
+        0
+      ],
+      "clearance_mm": null,
+      "peak_strain_s": 0.2440000000000002
+    },
+    {
+      "peak_edge_ratio": 1.2514543533325195,
+      "peak_p99_abs_strain": 0.11608609557151794,
+      "max_center_height_mm": 217.4192657470703,
+      "pinch_ms": [
+        290,
+        0
+      ],
+      "clearance_mm": 4.851125240325928,
+      "peak_strain_s": 0.002
+    }
+  ],
+  "peak_edge_ratio": 1.2514543533325195,
+  "peak_p99_abs_strain": 0.1190745159983635,
+  "inter_crossing_frames": 0,
+  "inter_max_crossings": 0,
+  "inter_first_crossing_frame": null,
+  "self_crossing_frames": 0,
+  "self_max_crossings": 0,
+  "self_first_crossing_frame": null,
+  "box_intrusion_mm": 0.0,
+  "capsule_intrusion_mm": 0.0,
+  "controlled": true,
+  "geometry_ok": true,
+  "success": true,
+  "free_hold": {
+    "weight_N": 0.24203231146606413,
+    "expected_load_N": 0.24437269833785963,
+    "reported_load_N": 0.04487026256203535,
+    "residual_weight_fraction": 0.8242801738634675,
+    "mean_min_jaw_force_N": 5.119529678607008,
+    "min_jaw_force_std_N": 0.025267263829961306,
+    "vertical_load_std_N": 0.020516287739713212,
+    "half_sum_force_norms_N": 5.165104994703195,
+    "mean_gap_mm": 12.603899614355589,
+    "gap_range_mm": 0.03908246614808472
+  },
+  "force_ok": false,
+  "audit_success": false
+}
